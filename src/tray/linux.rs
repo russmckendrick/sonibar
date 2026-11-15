@@ -95,7 +95,7 @@ impl ksni::Tray for Item {
 /// Renders the glyph in the ARGB byte order StatusNotifierItem expects.
 fn pixmap(size: u32) -> ksni::Icon {
     let mut data = icon::render(size, [255, 255, 255]).rgba;
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.rotate_right(1);
     }
     ksni::Icon {
