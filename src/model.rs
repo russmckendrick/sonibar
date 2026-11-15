@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A Sonos speaker's unique ID (its `RINCON_…` identifier).
 ///
 /// Rooms are identified by the ID of the speaker coordinating them. Sonos
@@ -136,6 +138,155 @@ impl NowPlaying {
 /// What an unnamed line-in is called.
 const GENERIC_LINE_IN: &str = "Line-In";
 
+/// Whether a room goes back to the start of its queue, or of the track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+impl Repeat {
+    /// The next setting round the cycle the repeat button steps through.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+}
+
+/// The order a room plays its queue in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayMode {
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl PlayMode {
+    /// Reads the name speakers use for a play mode. Anything unrecognised is
+    /// taken as plain playback.
+    pub fn from_upnp(name: &str) -> Self {
+        let (shuffle, repeat) = match name.trim() {
+            "REPEAT_ALL" => (false, Repeat::All),
+            "REPEAT_ONE" => (false, Repeat::One),
+            "SHUFFLE_NOREPEAT" => (true, Repeat::Off),
+            // Confusingly, plain "SHUFFLE" is shuffle with repeat.
+            "SHUFFLE" => (true, Repeat::All),
+            "SHUFFLE_REPEAT_ONE" => (true, Repeat::One),
+            _ => (false, Repeat::Off),
+        };
+        Self { shuffle, repeat }
+    }
+
+    pub fn as_upnp(self) -> &'static str {
+        match (self.shuffle, self.repeat) {
+            (false, Repeat::Off) => "NORMAL",
+            (false, Repeat::All) => "REPEAT_ALL",
+            (false, Repeat::One) => "REPEAT_ONE",
+            (true, Repeat::Off) => "SHUFFLE_NOREPEAT",
+            (true, Repeat::All) => "SHUFFLE",
+            (true, Repeat::One) => "SHUFFLE_REPEAT_ONE",
+        }
+    }
+}
+
+/// How far through the current track a room is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Seconds played.
+    pub elapsed: u32,
+    /// The track's length in seconds. Zero for streams, which have no end.
+    pub duration: u32,
+    /// The track's place in the queue, counting from one. Zero when the room
+    /// is not playing from its queue.
+    pub track: u32,
+}
+
+impl Progress {
+    /// Whether there is a length to show a position against.
+    pub fn is_seekable(self) -> bool {
+        self.duration > 0
+    }
+}
+
+/// Reads a UPnP duration such as `0:03:45` as seconds. Speakers answer
+/// `NOT_IMPLEMENTED` for streams, which is no duration at all.
+pub fn parse_duration(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let whole = text.split('.').next()?;
+    let mut seconds = 0u32;
+    let mut parts = 0;
+    for part in whole.split(':') {
+        seconds = seconds.checked_mul(60)?.checked_add(part.parse().ok()?)?;
+        parts += 1;
+    }
+    (2..=3).contains(&parts).then_some(seconds)
+}
+
+/// Seconds as a UPnP duration: `0:03:45`.
+pub fn upnp_duration(seconds: u32) -> String {
+    format!(
+        "{}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+/// Seconds as a listener reads them: `3:45`, or `1:02:03` past the hour.
+pub fn clock(seconds: u32) -> String {
+    if seconds >= 3600 {
+        upnp_duration(seconds)
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+/// A saved grouping: which rooms play together, and how loud each is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scene {
+    pub name: String,
+    /// The room the group is built around comes first.
+    pub rooms: Vec<SceneRoom>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneRoom {
+    /// The speaker's ID.
+    pub id: String,
+    pub volume: u8,
+}
+
+impl Scene {
+    /// The scene that would put a room back as it is now.
+    pub fn of(room: &Room) -> Self {
+        Self {
+            name: room
+                .members
+                .iter()
+                .map(|member| member.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" + "),
+            rooms: room
+                .members
+                .iter()
+                .map(|member| SceneRoom {
+                    id: member.id.0.clone(),
+                    // A room on its own keeps its volume on the room.
+                    volume: if room.is_grouped() {
+                        member.volume
+                    } else {
+                        room.volume
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
 /// A speaker as the listener knows it: one named room.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
@@ -186,6 +337,9 @@ pub struct Room {
     /// Group volume, 0–100.
     pub volume: u8,
     pub muted: bool,
+    pub mode: PlayMode,
+    /// Where the current track has got to, when the speaker says.
+    pub progress: Option<Progress>,
 }
 
 impl Room {
@@ -274,6 +428,15 @@ pub fn members(coordinator: Member, others: impl IntoIterator<Item = Member>) ->
     members
 }
 
+/// Whether a Sonos product takes a television's audio, and so has the night
+/// mode and speech enhancement that go with it.
+pub fn is_home_theatre(model_name: &str) -> bool {
+    let model = model_name.to_lowercase();
+    ["arc", "beam", "ray", "playbar", "playbase", "amp"]
+        .iter()
+        .any(|name| model.contains(name))
+}
+
 /// Whether a Sonos product is a speaker, as opposed to network equipment.
 ///
 /// The Boost and Bridge only extend the Sonos network. They appear in the
@@ -311,6 +474,8 @@ mod tests {
             art_url: None,
             volume: 20,
             muted: false,
+            mode: PlayMode::default(),
+            progress: None,
         }
     }
 
@@ -481,6 +646,68 @@ mod tests {
         assert!(plays_audio("Sonos Move"));
         assert!(!plays_audio("Sonos Boost"));
         assert!(!plays_audio("Sonos BRIDGE"));
+    }
+
+    #[test]
+    fn play_modes_survive_the_trip_to_a_speaker_and_back() {
+        for name in [
+            "NORMAL",
+            "REPEAT_ALL",
+            "REPEAT_ONE",
+            "SHUFFLE_NOREPEAT",
+            "SHUFFLE",
+            "SHUFFLE_REPEAT_ONE",
+        ] {
+            assert_eq!(PlayMode::from_upnp(name).as_upnp(), name);
+        }
+        assert_eq!(PlayMode::from_upnp("SOMETHING_NEW"), PlayMode::default());
+        assert!(PlayMode::from_upnp("SHUFFLE").shuffle);
+        assert_eq!(PlayMode::from_upnp("SHUFFLE").repeat, Repeat::All);
+        assert_eq!(Repeat::Off.next().next().next(), Repeat::Off);
+    }
+
+    #[test]
+    fn durations_are_read_and_written() {
+        assert_eq!(parse_duration("0:03:45"), Some(225));
+        assert_eq!(parse_duration("1:00:01.500"), Some(3601));
+        assert_eq!(parse_duration("3:45"), Some(225));
+        assert_eq!(parse_duration("NOT_IMPLEMENTED"), None);
+        assert_eq!(parse_duration(""), None);
+        assert_eq!(upnp_duration(225), "0:03:45");
+        assert_eq!(clock(225), "3:45");
+        assert_eq!(clock(5), "0:05");
+        assert_eq!(clock(3723), "1:02:03");
+    }
+
+    #[test]
+    fn a_scene_remembers_who_plays_together_and_how_loud() {
+        let mut group = room(&["Kitchen", "Bedroom"]);
+        group.members[0].volume = 30;
+        group.members[1].volume = 12;
+        let scene = Scene::of(&group);
+        assert_eq!(scene.name, "Kitchen + Bedroom");
+        assert_eq!(
+            scene.rooms,
+            [
+                SceneRoom {
+                    id: "RINCON_0".into(),
+                    volume: 30
+                },
+                SceneRoom {
+                    id: "RINCON_1".into(),
+                    volume: 12
+                },
+            ]
+        );
+        // A room on its own has no per-speaker volume to read.
+        assert_eq!(Scene::of(&room(&["Office"])).rooms[0].volume, 20);
+    }
+
+    #[test]
+    fn soundbars_are_home_theatre() {
+        assert!(is_home_theatre("Sonos Arc"));
+        assert!(is_home_theatre("Sonos Beam"));
+        assert!(!is_home_theatre("Sonos One"));
     }
 
     #[test]

@@ -19,12 +19,18 @@ use gpui_kit::{
     Context, Entity, HeadlessAppContext, Window, WindowBounds, WindowOptions, div,
     linear_color_stop, linear_gradient, point, px, rgb, size,
 };
+use sonibar::alarms::Alarm;
 use sonibar::assets::AppAssets;
 use sonibar::household::Household;
 use sonibar::media::{Library, MediaItem};
-use sonibar::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
+use sonibar::model::{
+    Connection, Member, NowPlaying, PlayMode, Progress, Repeat, Room, Scene, SceneRoom, Source,
+    SpeakerId, Transport,
+};
 use sonibar::network::{DeviceDetails, NetworkNode, Role};
+use sonibar::queue::QueueTrack;
 use sonibar::settings::{Appearance, Backdrop, Settings};
+use sonibar::sound::SoundSettings;
 use sonibar::theme::{THEMES, ThemeId};
 use sonibar::ui::{self, PopoverView};
 
@@ -53,7 +59,7 @@ fn main() {
                 theme,
                 State {
                     name: "group-speakers",
-                    click: Some(Click::Room(0)),
+                    click: Some(Click::Room(1)),
                     extra_height: 130.0,
                     ..rooms()
                 },
@@ -64,6 +70,10 @@ fn main() {
             (theme, page("network-details", Click::Node("E"))),
             (theme, page("speaker", Click::MapNode("E-part"))),
             (theme, page("room", Click::MapNode("C"))),
+            (theme, page("queue", Click::Queue)),
+            (theme, page("sound", Click::Sound)),
+            (theme, page("alarms", Click::Alarms)),
+            (theme, page("library", Click::Library)),
         ]);
     }
     shots.extend([
@@ -90,6 +100,13 @@ enum Click {
     Node(&'static str),
     /// The page of the speaker with this box on the network map.
     MapNode(&'static str),
+    /// The queue of the room that is playing a track.
+    Queue,
+    /// The sound settings of the soundbar's group.
+    Sound,
+    Alarms,
+    /// The albums of the music library.
+    Library,
 }
 
 /// The one thing checked here, because only real pixels can show it: with no
@@ -169,7 +186,15 @@ fn render(theme: ThemeId, state: State, path: &Path) {
     );
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let settings = Settings::new(theme, Backdrop::Clear);
+        let mut settings = Settings::new(theme, Backdrop::Clear);
+        settings.save_scene(Scene {
+            name: "Downstairs".into(),
+            rooms: vec![SceneRoom {
+                id: "C".into(),
+                volume: 30,
+            }],
+        });
+        settings.set_volume_limit(&SpeakerId("E".into()), 70);
         // No path: snapshots must not touch the user's settings.
         Appearance::install(settings, None, cx);
     });
@@ -181,6 +206,24 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             household.update(cx, |household, _| {
                 household.set_library(sample_library());
                 household.set_network(sample_network());
+                household.set_queue(SpeakerId("F".into()), sample_queue());
+                household.set_alarms(sample_alarms());
+                household.set_browsed("A:ALBUM", sample_albums());
+                for speaker in ["C", "D", "E"] {
+                    household.set_sound(
+                        SpeakerId(speaker.into()),
+                        SoundSettings {
+                            bass: 2,
+                            treble: -1,
+                            loudness: true,
+                            night_mode: Some(false),
+                            speech_enhancement: Some(true),
+                            sub_level: Some(3),
+                            crossfade: false,
+                            sleep_minutes: Some(30),
+                        },
+                    );
+                }
                 for speaker in ["C", "C2", "E"] {
                     household.set_device(
                         SpeakerId(speaker.into()),
@@ -229,6 +272,20 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             Some(Click::MapNode(id)) => {
                 window.click("network", cx);
                 window.click(format!("map-node-{id}"), cx);
+            }
+            // Rooms are listed with whatever is playing first.
+            Some(Click::Queue) => window.click(("queue", 2usize), cx),
+            Some(Click::Sound) => {
+                window.click(("sound", 1usize), cx);
+                window.click(("sound-speaker", 2usize), cx);
+            }
+            Some(Click::Alarms) => {
+                window.click("settings", cx);
+                window.click("alarms", cx);
+            }
+            Some(Click::Library) => {
+                window.click("media", cx);
+                window.click("media-library-1", cx);
             }
             None => {}
         }
@@ -301,6 +358,8 @@ fn sample_rooms() -> Vec<Room> {
         art_url: None,
         volume,
         muted,
+        mode: PlayMode::default(),
+        progress: None,
     };
     let track = |title: &str, artist: &str| {
         Some(NowPlaying {
@@ -324,11 +383,15 @@ fn sample_rooms() -> Vec<Room> {
             false,
         ),
         room(
-            &[("B", "Bedroom", "Sonos Era 100")],
-            Transport::Stopped,
-            None,
-            4,
-            true,
+            &[("B", "Bedroom", "Sonos Beam")],
+            Transport::Playing,
+            Some(NowPlaying {
+                title: "TV".to_owned(),
+                subtitle: None,
+                source: Source::Tv,
+            }),
+            24,
+            false,
         ),
         room(
             &[
@@ -341,13 +404,24 @@ fn sample_rooms() -> Vec<Room> {
             62,
             false,
         ),
-        room(
-            &[("F", "Office", "Sonos Move")],
-            Transport::Stopped,
-            None,
-            18,
-            false,
-        ),
+        Room {
+            mode: PlayMode {
+                shuffle: true,
+                repeat: Repeat::All,
+            },
+            progress: Some(Progress {
+                elapsed: 84,
+                duration: 215,
+                track: 2,
+            }),
+            ..room(
+                &[("F", "Office", "Sonos Move")],
+                Transport::Playing,
+                track("A Song With Somewhere To Be", "The Band"),
+                18,
+                false,
+            )
+        },
         room(
             &[("G", "Record Player", "Sonos Port")],
             Transport::Stopped,
@@ -368,6 +442,7 @@ fn sample_library() -> Library {
         uri: String::new(),
         metadata: String::new(),
         collection,
+        browse: None,
     };
     Library {
         favourites: vec![
@@ -381,7 +456,76 @@ fn sample_library() -> Library {
             },
         ],
         playlists: vec![item("Saturday", "Sonos playlist", true)],
+        radio: vec![item("Evening Classics", "Radio station", false)],
+        music_library: true,
     }
+}
+
+fn sample_queue() -> Vec<QueueTrack> {
+    [
+        ("Opening", "The Band"),
+        ("A Song With Somewhere To Be", "The Band"),
+        ("The Long One In The Middle", "The Band"),
+        ("Interlude", "The Band"),
+        ("Closer", "Someone Else"),
+    ]
+    .into_iter()
+    .map(|(title, artist)| QueueTrack {
+        title: title.to_owned(),
+        artist: Some(artist.to_owned()),
+        album: Some("An Album".to_owned()),
+        art_url: None,
+    })
+    .collect()
+}
+
+fn sample_alarms() -> Vec<Alarm> {
+    let alarm = |id: &str, time: &str, recurrence: &str, enabled, room: &str, uri: &str| Alarm {
+        id: id.to_owned(),
+        start_time: time.to_owned(),
+        duration: "01:00:00".to_owned(),
+        recurrence: recurrence.to_owned(),
+        enabled,
+        room: SpeakerId(room.to_owned()),
+        program_uri: uri.to_owned(),
+        program_metadata: String::new(),
+        play_mode: "NORMAL".to_owned(),
+        volume: "20".to_owned(),
+        include_linked_zones: "0".to_owned(),
+    };
+    vec![
+        alarm("1", "06:45:00", "WEEKDAYS", true, "B", "x-rincon-buzzer:0"),
+        alarm(
+            "2",
+            "08:30:00",
+            "WEEKENDS",
+            false,
+            "B",
+            "x-sonosapi-radio:station",
+        ),
+        alarm(
+            "3",
+            "17:00:00",
+            "ON_135",
+            true,
+            "D",
+            "x-sonosapi-radio:station",
+        ),
+    ]
+}
+
+fn sample_albums() -> Vec<MediaItem> {
+    ["Blue", "Kind Of Green", "Live At The Hall", "Red"]
+        .into_iter()
+        .map(|title| MediaItem {
+            title: title.to_owned(),
+            description: Some("The Band".to_owned()),
+            uri: format!("x-rincon-playlist:A#A:ALBUM/{title}"),
+            collection: true,
+            browse: Some(format!("A:ALBUM/{title}")),
+            ..MediaItem::default()
+        })
+        .collect()
 }
 
 fn sample_network() -> Vec<NetworkNode> {
@@ -471,7 +615,7 @@ fn rooms() -> State {
 fn grouping() -> State {
     State {
         name: "grouping",
-        click: Some(Click::Group(0)),
+        click: Some(Click::Group(1)),
         extra_height: 110.0,
         ..rooms()
     }
@@ -481,7 +625,7 @@ fn settings() -> State {
     State {
         name: "settings",
         click: Some(Click::Settings),
-        extra_height: 240.0,
+        extra_height: 620.0,
         ..rooms()
     }
 }

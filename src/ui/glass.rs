@@ -251,6 +251,53 @@ pub fn pill_button(
         .child(label)
 }
 
+/// A small pill: one of a row of choices or actions.
+pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, glass: &Glass) -> Button {
+    pill_button(id, label, glass)
+        .h(px(26.0))
+        .px_3()
+        .text_size(px(12.0))
+}
+
+/// A chip that is the one chosen of its row.
+pub fn chosen(chip: Button, glass: &Glass) -> Button {
+    chip.bg(glass.accent)
+        .border_color(glass.accent)
+        .text_color(glass.on_accent)
+}
+
+/// The words of one line of settings: what it is, and a line about it
+/// underneath where there is something to say. The caller adds the control.
+pub fn setting_row(
+    glass: &Glass,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+) -> Div {
+    let detail: SharedString = detail.into();
+    let words = div().flex().flex_col().flex_1().min_w_0().child(
+        div()
+            .text_size(px(13.0))
+            .text_color(glass.text)
+            .child(title.into()),
+    );
+    let words = if detail.is_empty() {
+        words
+    } else {
+        words.child(
+            div()
+                .text_size(px(11.0))
+                .text_color(glass.text_dim)
+                .child(detail),
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_h(px(34.0))
+        .child(words)
+}
+
 /// An on/off switch.
 pub fn toggle(
     id: impl Into<ElementId>,

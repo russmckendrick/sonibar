@@ -6,7 +6,7 @@
 //! it never blocks on a speaker.
 
 use std::any::Any;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -14,10 +14,16 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow};
 use sonos_sdk::{Group, PlaybackState, SeekTarget, SonosSystem, SpeakerId as SdkSpeakerId};
 
-use crate::http;
+use crate::alarms::{self, Alarm};
+use crate::http::{self, Service};
 use crate::media::{self, Library, MediaItem};
-use crate::model::{self, Member, NowPlaying, Room, SpeakerId, Transport};
+use crate::model::{
+    self, Member, NowPlaying, PlayMode, Progress, Repeat, Room, Scene, SpeakerId, Transport,
+};
 use crate::network::{self, NetworkNode};
+use crate::queue::{self, QueueTrack};
+use crate::sound::{self, SoundChange, SoundSettings};
+use crate::xml;
 
 /// How long to wait before looking for speakers again after finding none.
 const RETRY_INTERVAL: Duration = Duration::from_secs(15);
@@ -57,6 +63,70 @@ pub enum Command {
     LoadMedia,
     /// Reads how each speaker is connected.
     LoadNetwork,
+    /// Moves to a point in the current track, in seconds from its start.
+    Seek(SpeakerId, u32),
+    SetPlayMode(SpeakerId, PlayMode),
+    /// Pauses every room that is playing.
+    PauseAll,
+    /// Brings every other room into this room's group.
+    GroupAll(SpeakerId),
+    /// Regroups rooms and sets their volumes as a saved scene has them.
+    ApplyScene(Scene),
+    /// Reads what a room has queued.
+    LoadQueue(SpeakerId),
+    /// Plays the track at a place in a room's queue, counting from one.
+    PlayQueueTrack(SpeakerId, u32),
+    RemoveQueueTrack(SpeakerId, u32),
+    /// Moves one track to another place in the queue; both count from one.
+    MoveQueueTrack {
+        room: SpeakerId,
+        from: u32,
+        to: u32,
+    },
+    ClearQueue(SpeakerId),
+    /// Reads one speaker's sound settings.
+    LoadSound(SpeakerId),
+    SetSound(SpeakerId, SoundChange),
+    /// Crossfade belongs to whatever the speaker is playing with.
+    SetCrossfade(SpeakerId, bool),
+    /// Stops the speaker's room after this many minutes; zero cancels.
+    SetSleepTimer(SpeakerId, u32),
+    /// Switches a home theatre speaker to the television.
+    PlayTv(SpeakerId),
+    /// Lists the inside of a music library container.
+    Browse(String),
+    LoadAlarms,
+    /// Boxed: an alarm is several times the size of any other command.
+    SetAlarmEnabled(Box<Alarm>, bool),
+}
+
+impl Command {
+    /// Whether this changes which speakers play together, which they take a
+    /// moment to agree on.
+    fn regroups(&self) -> bool {
+        matches!(
+            self,
+            Self::Join { .. } | Self::Leave(_) | Self::GroupAll(_) | Self::ApplyScene(_)
+        )
+    }
+
+    /// Whether this can change what is playing, where in it a room is, or
+    /// the order it plays in: things speakers do not announce.
+    fn moves_playback(&self) -> bool {
+        matches!(
+            self,
+            Self::Next(_)
+                | Self::Previous(_)
+                | Self::PlayMedia { .. }
+                | Self::Seek(..)
+                | Self::SetPlayMode(..)
+                | Self::PlayQueueTrack(..)
+                | Self::RemoveQueueTrack(..)
+                | Self::MoveQueueTrack { .. }
+                | Self::ClearQueue(_)
+                | Self::PlayTv(_)
+        )
+    }
 }
 
 /// Something the UI should show.
@@ -68,6 +138,20 @@ pub enum Update {
     CommandFailed(String),
     Media(Library),
     Network(Vec<NetworkNode>),
+    Queue {
+        room: SpeakerId,
+        tracks: Vec<QueueTrack>,
+    },
+    Sound {
+        speaker: SpeakerId,
+        settings: SoundSettings,
+    },
+    /// What is inside a music library container.
+    Browsed {
+        id: String,
+        items: Vec<MediaItem>,
+    },
+    Alarms(Vec<Alarm>),
 }
 
 /// What wakes the worker: a user command, or a speaker reporting a change.
@@ -194,6 +278,12 @@ struct Session {
     /// Every speaker's network details, and whether the UI has seen them.
     network: Vec<NetworkNode>,
     network_sent: bool,
+    /// Each room's play mode and place in its track, which speakers have to
+    /// be asked for and so are kept between asking.
+    modes: HashMap<SpeakerId, PlayMode>,
+    progress: HashMap<SpeakerId, Progress>,
+    /// Whether something has happened that could have changed those.
+    playback_moved: bool,
 }
 
 impl Session {
@@ -223,6 +313,9 @@ impl Session {
             hidden: HashSet::new(),
             network: Vec::new(),
             network_sent: false,
+            modes: HashMap::new(),
+            progress: HashMap::new(),
+            playback_moved: false,
         })
     }
 
@@ -258,33 +351,29 @@ impl Session {
                     Message::Command(Command::Rediscover) => return SessionEnd::Rediscover,
                     Message::Command(Command::Refresh) => fresh = true,
                     Message::Command(Command::LoadNetwork) => self.read_topology(),
-                    Message::Command(Command::LoadMedia) => {
-                        let update = match self.library() {
-                            Ok(library) => Update::Media(library),
-                            Err(error) => {
-                                tracing::warn!("could not read the media library: {error:#}");
-                                Update::CommandFailed(describe_failure(&Command::LoadMedia))
-                            }
-                        };
-                        if updates.send_blocking(update).is_err() {
-                            return SessionEnd::Shutdown;
-                        }
-                    }
                     Message::Command(command) => {
-                        let regroups = matches!(command, Command::Join { .. } | Command::Leave(_));
                         let result = self.execute(&command);
-                        if regroups {
+                        if command.regroups() {
                             thread::sleep(REGROUP_SETTLE);
                             fresh = true;
                         }
-                        if let Err(error) = result {
-                            tracing::warn!("{command:?} failed: {error:#}");
-                            let update = Update::CommandFailed(describe_failure(&command));
-                            if updates.send_blocking(update).is_err() {
-                                return SessionEnd::Shutdown;
+                        if command.moves_playback() {
+                            self.playback_moved = true;
+                        }
+                        let update = match result {
+                            Ok(()) => self.answer(&command),
+                            Err(error) => {
+                                tracing::warn!("{command:?} failed: {error:#}");
+                                // Show what the speaker really did, not what
+                                // we hoped.
+                                fresh = true;
+                                Some(Update::CommandFailed(describe_failure(&command)))
                             }
-                            // Show what the speaker really did, not what we hoped.
-                            fresh = true;
+                        };
+                        if let Some(update) = update
+                            && updates.send_blocking(update).is_err()
+                        {
+                            return SessionEnd::Shutdown;
                         }
                     }
                 }
@@ -292,9 +381,162 @@ impl Session {
         }
     }
 
+    /// What a command that asks for something is answered with. Changes to a
+    /// queue or an alarm are answered with the list as it now stands.
+    fn answer(&self, command: &Command) -> Option<Update> {
+        let answer = match command {
+            Command::LoadMedia => self.library().map(Update::Media),
+            Command::LoadQueue(room)
+            | Command::RemoveQueueTrack(room, _)
+            | Command::MoveQueueTrack { room, .. }
+            | Command::ClearQueue(room) => self.queue(room).map(|tracks| Update::Queue {
+                room: room.clone(),
+                tracks,
+            }),
+            Command::LoadSound(speaker) => self.sound(speaker).map(|settings| Update::Sound {
+                speaker: speaker.clone(),
+                settings,
+            }),
+            Command::Browse(id) => self.browse(id).map(|items| Update::Browsed {
+                id: id.clone(),
+                items,
+            }),
+            Command::LoadAlarms | Command::SetAlarmEnabled(..) => self.alarms().map(Update::Alarms),
+            _ => return None,
+        };
+        Some(answer.unwrap_or_else(|error| {
+            tracing::warn!("could not answer {command:?}: {error:#}");
+            Update::CommandFailed(describe_failure(command))
+        }))
+    }
+
     fn execute(&self, command: &Command) -> Result<()> {
         match command {
-            Command::Refresh | Command::Rediscover | Command::LoadMedia | Command::LoadNetwork => {}
+            Command::Refresh
+            | Command::Rediscover
+            | Command::LoadMedia
+            | Command::LoadNetwork
+            | Command::LoadQueue(_)
+            | Command::LoadSound(_)
+            | Command::Browse(_)
+            | Command::LoadAlarms => {}
+            Command::Seek(room, seconds) => {
+                let target = SeekTarget::Time(model::upnp_duration(*seconds));
+                self.coordinator(room)?.seek(target)?;
+            }
+            Command::SetPlayMode(room, mode) => {
+                self.coordinator(room)?
+                    .set_play_mode(sdk_play_mode(*mode))?;
+            }
+            Command::PauseAll => {
+                let mut failure = None;
+                for group in self.system.groups() {
+                    let Some(coordinator) = group.coordinator() else {
+                        continue;
+                    };
+                    let playing = coordinator
+                        .playback_state
+                        .get()
+                        .is_some_and(|state| transport(&state).is_active());
+                    if playing && let Err(error) = coordinator.pause() {
+                        failure.get_or_insert(error);
+                    }
+                }
+                if let Some(error) = failure {
+                    return Err(error.into());
+                }
+            }
+            Command::GroupAll(room) => {
+                let group = self.group(room)?;
+                let mut failure = None;
+                for speaker in self.system.speakers() {
+                    let outside = !group.member_ids.contains(&speaker.id)
+                        && model::plays_audio(&speaker.model_name)
+                        && !self.hidden.contains(&model_id(&speaker.id));
+                    if outside && let Err(error) = speaker.join_group(&group) {
+                        failure.get_or_insert(error);
+                    }
+                }
+                if let Some(error) = failure {
+                    return Err(error.into());
+                }
+            }
+            Command::ApplyScene(scene) => self.apply_scene(scene)?,
+            Command::PlayQueueTrack(room, track) => {
+                let coordinator = self.coordinator(room)?;
+                // The room may be playing a stream; point it back at its queue.
+                let queue = format!("x-rincon-queue:{}#0", coordinator.id.as_str());
+                coordinator.set_av_transport_uri(&queue, "")?;
+                coordinator.seek(SeekTarget::Track(*track))?;
+                coordinator.play()?;
+            }
+            Command::RemoveQueueTrack(room, track) => {
+                self.coordinator(room)?
+                    .remove_track_from_queue(&queue::object_id(*track), 0)?;
+            }
+            Command::MoveQueueTrack { room, from, to } => {
+                let arguments = format!(
+                    "<InstanceID>0</InstanceID><StartingIndex>{from}</StartingIndex>\
+                     <NumberOfTracks>1</NumberOfTracks><InsertBefore>{}</InsertBefore>\
+                     <UpdateID>0</UpdateID>",
+                    queue::insert_before(*from, *to)
+                );
+                let ip = self.coordinator(room)?.ip.to_string();
+                http::call(
+                    &ip,
+                    Service::AvTransport,
+                    "ReorderTracksInQueue",
+                    &arguments,
+                )?;
+            }
+            Command::ClearQueue(room) => {
+                self.coordinator(room)?.remove_all_tracks_from_queue()?;
+            }
+            Command::SetSound(speaker, change) => {
+                let device = self.speaker(speaker)?;
+                match *change {
+                    SoundChange::Bass(level) => device.set_bass(level.clamp(-10, 10))?,
+                    SoundChange::Treble(level) => device.set_treble(level.clamp(-10, 10))?,
+                    SoundChange::Loudness(on) => device.set_loudness(on)?,
+                    other => {
+                        if let Some((kind, value)) = other.eq() {
+                            let arguments = format!(
+                                "<InstanceID>0</InstanceID><EQType>{kind}</EQType>\
+                                 <DesiredValue>{value}</DesiredValue>"
+                            );
+                            let ip = device.ip.to_string();
+                            http::call(&ip, Service::RenderingControl, "SetEQ", &arguments)?;
+                        }
+                    }
+                }
+            }
+            Command::SetCrossfade(speaker, on) => {
+                self.coordinator(speaker)?.set_crossfade_mode(*on)?;
+            }
+            Command::SetSleepTimer(speaker, minutes) => {
+                let coordinator = self.coordinator(speaker)?;
+                if *minutes == 0 {
+                    coordinator.cancel_sleep_timer()?;
+                } else {
+                    let duration = format!("{:02}:{:02}:00", minutes / 60, minutes % 60);
+                    coordinator.configure_sleep_timer(&duration)?;
+                }
+            }
+            Command::PlayTv(speaker) => {
+                let device = self.speaker(speaker)?;
+                let television = format!("x-sonos-htastream:{}:spdif", device.id.as_str());
+                device.set_av_transport_uri(&television, "")?;
+                device.play()?;
+            }
+            Command::SetAlarmEnabled(alarm, enabled) => {
+                let arguments = alarm.update_arguments(*enabled);
+                http::call(
+                    &self.any_ip()?,
+                    Service::AlarmClock,
+                    "UpdateAlarm",
+                    &arguments,
+                )?;
+            }
             Command::PlayMedia { room, item } => self.play(room, item)?,
             Command::TogglePlayback(room) => {
                 let coordinator = self.coordinator(room)?;
@@ -393,25 +635,174 @@ impl Session {
         Ok(())
     }
 
-    /// Reads the household's favourites and saved playlists. Any speaker can
-    /// answer; they all hold the same library.
-    fn library(&self) -> Result<Library> {
-        let speaker = self
-            .system
+    /// Puts rooms together, and at the volumes, a saved scene has them.
+    ///
+    /// The scene's first room is the one the group is built around. Rooms
+    /// playing with it that the scene does not name are sent off on their
+    /// own. A room that is switched off is skipped, and reported once the
+    /// rest has been done.
+    fn apply_scene(&self, scene: &Scene) -> Result<()> {
+        let Some(first) = scene.rooms.first() else {
+            return Ok(());
+        };
+        let lead = SpeakerId(first.id.clone());
+        let wanted: HashSet<SpeakerId> = scene
+            .rooms
+            .iter()
+            .map(|room| SpeakerId(room.id.clone()))
+            .collect();
+
+        // A room playing along with another has to leave before it can lead.
+        if self.group(&lead)?.coordinator_id != sdk_id(&lead) {
+            self.speaker(&lead)?.leave_group()?;
+            thread::sleep(REGROUP_SETTLE);
+        }
+        let group = self.group(&lead)?;
+        if group.coordinator_id != sdk_id(&lead) {
+            return Err(anyhow!("{lead} is still playing along with another room"));
+        }
+
+        let mut failure: Option<anyhow::Error> = None;
+        for member in group.members() {
+            let id = model_id(&member.id);
+            if !wanted.contains(&id)
+                && !self.hidden.contains(&id)
+                && let Err(error) = member.leave_group()
+            {
+                failure.get_or_insert(error.into());
+            }
+        }
+        for room in &scene.rooms {
+            let id = SpeakerId(room.id.clone());
+            let result = self.speaker(&id).and_then(|speaker| {
+                if !group.member_ids.contains(&speaker.id) {
+                    speaker.join_group(&group)?;
+                }
+                speaker.set_volume(room.volume.min(100))?;
+                Ok(())
+            });
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// The address of a speaker that can answer for the whole household.
+    fn any_ip(&self) -> Result<String> {
+        self.system
             .speakers()
             .into_iter()
             .find(|speaker| model::plays_audio(&speaker.model_name))
-            .ok_or_else(|| anyhow!("there is no speaker to ask"))?;
-        let ip = speaker.ip.to_string();
+            .map(|speaker| speaker.ip.to_string())
+            .ok_or_else(|| anyhow!("there is no speaker to ask"))
+    }
+
+    /// Reads the household's favourites, saved playlists and radio stations.
+    /// Any speaker can answer; they all hold the same library.
+    fn library(&self) -> Result<Library> {
+        let ip = self.any_ip()?;
 
         let favourites = media::items(&http::browse(&ip, media::FAVOURITES)?, &ip);
-        // Playlists are optional: a household without any still has favourites.
-        let playlists = http::browse(&ip, media::PLAYLISTS)
-            .map(|response| media::items(&response, &ip))
-            .unwrap_or_default();
+        // The rest is optional: a household without any still has favourites.
+        let listed = |object: &str| {
+            http::browse(&ip, object)
+                .map(|response| media::items(&response, &ip))
+                .unwrap_or_default()
+        };
         Ok(Library {
             favourites,
-            playlists,
+            playlists: listed(media::PLAYLISTS),
+            radio: listed(media::RADIO),
+            music_library: http::browse_up_to(&ip, media::LIBRARY_ALBUMS, 1)
+                .is_ok_and(|response| media::has_entries(&response)),
+        })
+    }
+
+    /// Lists the inside of a music library container.
+    fn browse(&self, id: &str) -> Result<Vec<MediaItem>> {
+        let ip = self.any_ip()?;
+        let response = http::browse_up_to(&ip, id, 500)?;
+        let mut items = media::library_items(&response, &ip);
+        // Containers and tracks arrive separately; a listing reads by name.
+        items.sort_by_key(|item| item.title.to_lowercase());
+        Ok(items)
+    }
+
+    /// Reads what a room has queued.
+    fn queue(&self, room: &SpeakerId) -> Result<Vec<QueueTrack>> {
+        let ip = self.coordinator(room)?.ip.to_string();
+        let response = http::browse_up_to(&ip, queue::QUEUE, queue::LIMIT)?;
+        Ok(queue::tracks(&response, &ip))
+    }
+
+    fn alarms(&self) -> Result<Vec<Alarm>> {
+        let response = http::call(&self.any_ip()?, Service::AlarmClock, "ListAlarms", "")?;
+        Ok(alarms::alarms(&response))
+    }
+
+    /// Reads how one speaker is set up to sound, and the crossfade and sleep
+    /// timer of whatever it is playing with.
+    fn sound(&self, speaker: &SpeakerId) -> Result<SoundSettings> {
+        const INSTANCE: &str = "<InstanceID>0</InstanceID>";
+        let device = self.speaker(speaker)?;
+        let ip = device.ip.to_string();
+        let rendering = |action: &str, arguments: &str| {
+            http::call(&ip, Service::RenderingControl, action, arguments)
+        };
+        // Speakers refuse the settings they do not have, which is how the
+        // absence of one is found out.
+        let eq = |kind: &str| {
+            rendering("GetEQ", &format!("{INSTANCE}<EQType>{kind}</EQType>"))
+                .ok()
+                .and_then(|response| sound::number(&response, "CurrentValue"))
+        };
+        let master = format!("{INSTANCE}<Channel>Master</Channel>");
+        let home_theatre = model::is_home_theatre(&device.model_name);
+        let has_sub = self.network.iter().any(|node| {
+            node.bonded_to.as_ref() == Some(speaker)
+                && node.role == Some(network::Role::Sub)
+                && !node.missing
+        });
+
+        let bass = sound::number(&rendering("GetBass", INSTANCE)?, "CurrentBass");
+        let treble = sound::number(&rendering("GetTreble", INSTANCE)?, "CurrentTreble");
+        let loudness = sound::flag(&rendering("GetLoudness", &master)?, "CurrentLoudness");
+
+        let coordinator = self.coordinator(speaker)?.ip.to_string();
+        let transport = |action: &str, element: &str| {
+            http::call(&coordinator, Service::AvTransport, action, INSTANCE)
+                .ok()
+                .and_then(|response| xml::element(&response, element).map(str::to_owned))
+        };
+        let crossfade = transport("GetCrossfadeMode", "CrossfadeMode");
+        let sleep = transport(
+            "GetRemainingSleepTimerDuration",
+            "RemainingSleepTimerDuration",
+        );
+
+        Ok(SoundSettings {
+            bass: bass.unwrap_or(0).clamp(-10, 10) as i8,
+            treble: treble.unwrap_or(0).clamp(-10, 10) as i8,
+            loudness: loudness.unwrap_or(false),
+            night_mode: home_theatre
+                .then(|| eq(sound::NIGHT_MODE))
+                .flatten()
+                .map(|value| value != 0),
+            speech_enhancement: home_theatre
+                .then(|| eq(sound::SPEECH_ENHANCEMENT))
+                .flatten()
+                .map(|value| value != 0),
+            sub_level: has_sub
+                .then(|| eq(sound::SUB_LEVEL))
+                .flatten()
+                .map(|value| value.clamp(-15, 15) as i8),
+            crossfade: crossfade.is_some_and(|value| value.trim() == "1"),
+            // Rounded up, so a timer with seconds left still shows a minute.
+            sleep_minutes: sleep
+                .and_then(|value| model::parse_duration(&value))
+                .filter(|seconds| *seconds > 0)
+                .map(|seconds| seconds.div_ceil(60)),
         })
     }
 
@@ -483,12 +874,64 @@ impl Session {
         let groups = self.system.groups();
         self.watch(&groups);
 
-        let mut rooms: Vec<Room> = groups
-            .iter()
-            .filter_map(|group| self.room(group, fresh))
-            .collect();
+        let asked = fresh || std::mem::take(&mut self.playback_moved);
+        let mut rooms: Vec<Room> = Vec::with_capacity(groups.len());
+        for group in &groups {
+            if let Some(mut room) = self.room(group, fresh) {
+                self.read_playback(group, &mut room, asked);
+                rooms.push(room);
+            }
+        }
+        // Rooms that have gone take what was remembered about them along.
+        self.modes
+            .retain(|id, _| rooms.iter().any(|room| &room.id == id));
+        self.progress
+            .retain(|id, _| rooms.iter().any(|room| &room.id == id));
         model::sort_rooms(&mut rooms);
         rooms
+    }
+
+    /// Fills in a room's play mode and its place in the current track.
+    ///
+    /// Speakers do not announce either, so both are asked for: the place
+    /// whenever the room is playing, since it is always moving, and the mode
+    /// when `asked` says something may have changed it.
+    fn read_playback(&mut self, group: &Group, room: &mut Room, asked: bool) {
+        const INSTANCE: &str = "<InstanceID>0</InstanceID>";
+        let Some(coordinator) = group.coordinator() else {
+            return;
+        };
+        let ip = coordinator.ip.to_string();
+        let ask = |action: &str| http::call(&ip, Service::AvTransport, action, INSTANCE).ok();
+
+        if (asked || !self.modes.contains_key(&room.id))
+            && let Some(response) = ask("GetTransportSettings")
+            && let Some(mode) = xml::element(&response, "PlayMode")
+        {
+            self.modes
+                .insert(room.id.clone(), PlayMode::from_upnp(mode));
+        }
+        room.mode = self.modes.get(&room.id).copied().unwrap_or_default();
+
+        let idle = room.transport == Transport::Stopped && room.now_playing.is_none();
+        if idle {
+            self.progress.remove(&room.id);
+        } else if (asked || room.transport.is_active() || !self.progress.contains_key(&room.id))
+            && let Some(response) = ask("GetPositionInfo")
+        {
+            let seconds = |element: &str| {
+                xml::element(&response, element)
+                    .and_then(model::parse_duration)
+                    .unwrap_or(0)
+            };
+            let progress = Progress {
+                elapsed: seconds("RelTime"),
+                duration: seconds("TrackDuration"),
+                track: sound::number(&response, "Track").map_or(0, |track| track.max(0) as u32),
+            };
+            self.progress.insert(room.id.clone(), progress);
+        }
+        room.progress = self.progress.get(&room.id).copied();
     }
 
     /// Subscribes to everything a room displays. Grouping changes replace the
@@ -648,6 +1091,8 @@ impl Session {
             now_playing,
             volume: volume.map_or(0, |volume| volume.0.min(100) as u8),
             muted: muted.is_some_and(|muted| muted.0),
+            mode: PlayMode::default(),
+            progress: None,
         })
     }
 }
@@ -675,6 +1120,18 @@ fn transport(state: &PlaybackState) -> Transport {
     }
 }
 
+fn sdk_play_mode(mode: PlayMode) -> sonos_sdk::PlayMode {
+    use sonos_sdk::PlayMode as Sdk;
+    match (mode.shuffle, mode.repeat) {
+        (false, Repeat::Off) => Sdk::Normal,
+        (false, Repeat::All) => Sdk::RepeatAll,
+        (false, Repeat::One) => Sdk::RepeatOne,
+        (true, Repeat::Off) => Sdk::ShuffleNoRepeat,
+        (true, Repeat::All) => Sdk::Shuffle,
+        (true, Repeat::One) => Sdk::ShuffleRepeatOne,
+    }
+}
+
 fn describe_failure(command: &Command) -> String {
     let action = match command {
         Command::Refresh | Command::Rediscover => "refresh",
@@ -688,6 +1145,23 @@ fn describe_failure(command: &Command) -> String {
         Command::PlayMedia { .. } => "play that",
         Command::LoadMedia => "read your favourites",
         Command::LoadNetwork => "read the network details",
+        Command::Seek(..) => "move within the track",
+        Command::SetPlayMode(..) => "change shuffle or repeat",
+        Command::PauseAll => "pause every room",
+        Command::GroupAll(_) => "group every room",
+        Command::ApplyScene(_) => "set up that scene",
+        Command::LoadQueue(_) => "read the queue",
+        Command::PlayQueueTrack(..) => "play that track",
+        Command::RemoveQueueTrack(..) | Command::MoveQueueTrack { .. } | Command::ClearQueue(_) => {
+            "change the queue"
+        }
+        Command::LoadSound(_) => "read the sound settings",
+        Command::SetSound(..) | Command::SetCrossfade(..) => "change the sound",
+        Command::SetSleepTimer(..) => "set the sleep timer",
+        Command::PlayTv(_) => "switch to the television",
+        Command::Browse(_) => "read the music library",
+        Command::LoadAlarms => "read the alarms",
+        Command::SetAlarmEnabled(..) => "change that alarm",
     };
     format!("Couldn't {action}. The speaker may be offline or have nothing queued.")
 }
@@ -710,6 +1184,10 @@ fn coalesce(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
                 Message::Command(Command::SetSpeakerVolume(queued, _)),
                 Message::Command(Command::SetSpeakerVolume(new, _)),
             ) => queued == new,
+            (
+                Message::Command(Command::SetSound(queued, old)),
+                Message::Command(Command::SetSound(new, change)),
+            ) => queued == new && old.same_setting(*change),
             (
                 Message::SpeakerChanged | Message::Command(Command::Refresh),
                 Message::SpeakerChanged | Message::Command(Command::Refresh),
@@ -768,6 +1246,36 @@ mod tests {
                 command(Command::SetSpeakerVolume(room("a"), 12)),
                 command(Command::SetSpeakerVolume(room("b"), 5)),
             ]
+        );
+    }
+
+    #[test]
+    fn only_the_last_value_of_each_sound_setting_survives() {
+        let batch = coalesce([
+            command(Command::SetSound(room("a"), SoundChange::Bass(1))),
+            command(Command::SetSound(room("a"), SoundChange::Treble(2))),
+            command(Command::SetSound(room("b"), SoundChange::Bass(3))),
+            command(Command::SetSound(room("a"), SoundChange::Bass(4))),
+        ]);
+        assert_eq!(
+            batch,
+            vec![
+                command(Command::SetSound(room("a"), SoundChange::Treble(2))),
+                command(Command::SetSound(room("b"), SoundChange::Bass(3))),
+                command(Command::SetSound(room("a"), SoundChange::Bass(4))),
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_know_what_they_disturb() {
+        assert!(Command::GroupAll(room("a")).regroups());
+        assert!(!Command::PauseAll.regroups());
+        assert!(Command::Seek(room("a"), 30).moves_playback());
+        assert!(!Command::SetVolume(room("a"), 30).moves_playback());
+        assert_eq!(
+            sdk_play_mode(PlayMode::from_upnp("SHUFFLE_NOREPEAT")).to_string(),
+            "SHUFFLE_NOREPEAT"
         );
     }
 

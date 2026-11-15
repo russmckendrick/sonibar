@@ -32,8 +32,19 @@ to sign in to, and nothing leaves your home.
   level. Open the group to set each speaker on its own.
 - **Grouping.** Tick the rooms that should play together; untick to send one
   back on its own.
-- **Your favourites.** Start any Sonos favourite, saved playlist or line-in
-  source in the room you choose.
+- **Your favourites.** Start any Sonos favourite, saved playlist, radio
+  station, line-in or TV input in the room you choose, or look through a music
+  library shared on your network.
+- **The whole track.** See how far through it is and drag to move, shuffle and
+  repeat, and open the queue to reorder or clear it.
+- **Scenes.** Save a grouping with its volumes and put it back in one click.
+  Pause or group the whole house just as quickly.
+- **Shortcuts.** Global shortcuts for play, skip and volume that work from any
+  application, and keys for everything in the popover.
+- **Sound.** Bass, treble and loudness for every speaker; night sound, speech
+  enhancement and sub level for home theatre; a sleep timer; and a volume
+  limit per speaker.
+- **Alarms.** Switch your Sonos alarms on and off.
 - **A map of your system.** See every speaker, how it is connected, what is
   bonded to what, and what is playing where. Click any speaker for its details.
 - **Twelve themes.** A neutral one that follows your system's light or dark
@@ -46,10 +57,8 @@ to sign in to, and nothing leaves your home.
 
 ## Install
 
-Sonibar has not had its first release yet. Until it has, it can be
-[built from source](docs/development/local-development.md). Once releases are
-published they will be on the [Releases page](../../releases), and installing
-will look like this:
+Downloads are on the [Releases page](../../releases/latest). Sonibar can also
+be [built from source](docs/development/local-development.md).
 
 ### macOS
 

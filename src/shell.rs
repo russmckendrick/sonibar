@@ -8,8 +8,12 @@ use gpui_kit::{
     WindowDecorations, WindowKind, WindowOptions, px, size,
 };
 
+use crate::announce::{self, TrackWatcher, TrayStatus};
+use crate::hotkeys::{Action, GlobalHotkeys};
 use crate::household::Household;
 use crate::placement::{self, Screen};
+use crate::settings::{Appearance, Hotkeys};
+use crate::sonos::Command;
 use crate::tray::{Tray, TrayEvent};
 use crate::ui::{self, PopoverView};
 
@@ -23,6 +27,13 @@ pub struct Shell {
     household: Entity<Household>,
     popover: Option<AnyWindowHandle>,
     closed_at: Option<Instant>,
+    /// What the tray icon was last told to show.
+    status: TrayStatus,
+    tracks: TrackWatcher,
+    /// The system's global shortcuts, where it has them, and the settings
+    /// they were last registered from.
+    hotkeys: Option<GlobalHotkeys>,
+    registered: Hotkeys,
 }
 
 impl Shell {
@@ -33,12 +44,50 @@ impl Shell {
         let (events_tx, events) = async_channel::unbounded();
         let tray = Tray::install(events_tx)?;
 
-        let shell = cx.new(|_| Self {
-            tray,
-            household,
-            popover: None,
-            closed_at: None,
+        let (pressed_tx, pressed) = async_channel::unbounded();
+        let hotkeys = match GlobalHotkeys::install(pressed_tx) {
+            Ok(hotkeys) => Some(hotkeys),
+            Err(error) => {
+                tracing::warn!("global shortcuts are unavailable: {error:#}");
+                None
+            }
+        };
+
+        let shell = cx.new(|cx| {
+            cx.observe(&household, |shell: &mut Self, _, cx| {
+                shell.household_changed(cx)
+            })
+            .detach();
+            cx.observe_global::<Appearance>(|shell, cx| shell.register_hotkeys(cx))
+                .detach();
+            let mut shell = Self {
+                tray,
+                household,
+                popover: None,
+                closed_at: None,
+                status: TrayStatus::default(),
+                tracks: TrackWatcher::default(),
+                hotkeys,
+                // Disabled, so the first registration happens only if the
+                // settings ask for shortcuts.
+                registered: Hotkeys {
+                    enabled: false,
+                    ..Hotkeys::default()
+                },
+            };
+            shell.register_hotkeys(cx);
+            shell
         });
+
+        let weak = shell.downgrade();
+        cx.spawn(async move |cx| {
+            while let Ok(action) = pressed.recv().await {
+                if weak.update(cx, |shell, cx| shell.act(action, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
 
         // For development: open the popover straight away instead of waiting
         // for a click on the tray icon.
@@ -55,6 +104,7 @@ impl Shell {
                         shell.toggle(anchor, cx);
                     }
                     TrayEvent::Quit => cx.quit(),
+                    TrayEvent::Scroll(notches) => shell.nudge_volume(notches, cx),
                 });
                 if handled.is_err() {
                     break;
@@ -64,6 +114,60 @@ impl Shell {
         .detach();
 
         Ok(shell)
+    }
+
+    /// Keeps the tray icon in step with the household, and says so when a
+    /// room moves on to another track, if the user wants to be told.
+    fn household_changed(&mut self, cx: &mut Context<Self>) {
+        let household = self.household.read(cx);
+        let status = TrayStatus::of(household.rooms());
+        let changes = self.tracks.changes(household.rooms());
+
+        if status != self.status {
+            self.tray.set_status(status.playing, &status.tooltip);
+            self.status = status;
+        }
+        if Appearance::settings(cx).notifications {
+            changes.into_iter().for_each(announce::notify);
+        }
+    }
+
+    /// Registers the shortcuts in the settings, if they have changed.
+    fn register_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let wanted = Appearance::settings(cx).hotkeys;
+        if wanted == self.registered {
+            return;
+        }
+        if let Some(hotkeys) = &mut self.hotkeys {
+            for shortcut in hotkeys.apply(&wanted) {
+                tracing::warn!("the shortcut {shortcut:?} could not be registered");
+            }
+        }
+        self.registered = wanted;
+    }
+
+    /// Does what a global shortcut asks, to the default room.
+    fn act(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.household.update(cx, |household, cx| {
+            let Some(room) = household.default_room(cx).map(|room| room.id.clone()) else {
+                return;
+            };
+            match action {
+                Action::PlayPause => household.send(Command::TogglePlayback(room), cx),
+                Action::Next => household.send(Command::Next(room), cx),
+                Action::Previous => household.send(Command::Previous(room), cx),
+                Action::VolumeUp => household.nudge_volume(&room, 1, cx),
+                Action::VolumeDown => household.nudge_volume(&room, -1, cx),
+            }
+        });
+    }
+
+    fn nudge_volume(&mut self, notches: i32, cx: &mut Context<Self>) {
+        self.household.update(cx, |household, cx| {
+            if let Some(room) = household.default_room(cx).map(|room| room.id.clone()) {
+                household.nudge_volume(&room, notches.clamp(-5, 5) as i16, cx);
+            }
+        });
     }
 
     fn toggle(&mut self, anchor: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {

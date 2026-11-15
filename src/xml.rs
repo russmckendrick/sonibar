@@ -17,6 +17,22 @@ pub fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// Escapes text for use as an element's content or an attribute's value.
+pub fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
 /// The value of an attribute in the text of one opening tag.
 pub fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
@@ -74,6 +90,13 @@ mod tests {
         // A doubly-escaped value comes back singly-escaped, not fully.
         assert_eq!(unescape("&amp;lt;"), "&lt;");
         assert_eq!(unescape("plain"), "plain");
+    }
+
+    #[test]
+    fn escaping_undoes_unescaping() {
+        let text = r#"<a b="Tom & Jerry's">"#;
+        assert_eq!(unescape(&escape(text)), text);
+        assert!(!escape(text).contains(['<', '>', '"', '\'']));
     }
 
     #[test]

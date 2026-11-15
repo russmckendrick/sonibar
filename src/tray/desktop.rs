@@ -12,8 +12,24 @@ const QUIT_ID: &str = "quit";
 pub struct PlatformTray {
     // Read on macOS to locate the status item; elsewhere it is only held so
     // the icon stays in the tray.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     tray: TrayIcon,
+    /// Whether the icon is drawn as playing, so it is only redrawn on change.
+    playing: bool,
+}
+
+/// The icon's image for a household that is or is not playing.
+fn image(playing: bool) -> Result<Icon> {
+    // A template image on macOS is recoloured by the system to suit the
+    // menu bar. Windows draws the pixels as given, and its taskbar is dark
+    // by default, so the glyph is white there.
+    let colour = if cfg!(target_os = "macos") {
+        [0, 0, 0]
+    } else {
+        [255, 255, 255]
+    };
+    let image = icon::render_state(44, colour, playing);
+    Icon::from_rgba(image.rgba, image.size, image.size)
+        .context("failed to create the tray icon image")
 }
 
 impl PlatformTray {
@@ -22,17 +38,7 @@ impl PlatformTray {
         menu.append(&MenuItem::with_id(QUIT_ID, "Quit Sonibar", true, None))
             .context("failed to build the tray menu")?;
 
-        // A template image on macOS is recoloured by the system to suit the
-        // menu bar. Windows draws the pixels as given, and its taskbar is dark
-        // by default, so the glyph is white there.
-        let colour = if cfg!(target_os = "macos") {
-            [0, 0, 0]
-        } else {
-            [255, 255, 255]
-        };
-        let image = icon::render(44, colour);
-        let icon = Icon::from_rgba(image.rgba, image.size, image.size)
-            .context("failed to create the tray icon image")?;
+        let icon = image(false)?;
 
         let builder = TrayIconBuilder::new().with_tooltip("Sonibar");
         #[cfg(target_os = "macos")]
@@ -74,7 +80,30 @@ impl PlatformTray {
             }
         }));
 
-        Ok(Self { tray })
+        Ok(Self {
+            tray,
+            playing: false,
+        })
+    }
+
+    pub fn set_status(&mut self, playing: bool, tooltip: &str) {
+        if let Err(error) = self.tray.set_tooltip(Some(tooltip)) {
+            tracing::debug!("could not set the tray tooltip: {error}");
+        }
+        if playing == self.playing {
+            return;
+        }
+        self.playing = playing;
+        let drawn = image(playing).and_then(|icon| {
+            #[cfg(target_os = "macos")]
+            let set = self.tray.set_icon_templated(Some(icon));
+            #[cfg(not(target_os = "macos"))]
+            let set = self.tray.set_icon(Some(icon));
+            set.context("failed to change the tray icon")
+        });
+        if let Err(error) = drawn {
+            tracing::debug!("{error:#}");
+        }
     }
 
     /// The status item's frame, read from AppKit in points.

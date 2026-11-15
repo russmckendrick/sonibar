@@ -3,21 +3,28 @@
 //! Sonibar is an unofficial, independent project. It is not affiliated with,
 //! endorsed by or sponsored by Sonos, Inc.
 
+pub mod alarms;
+pub mod announce;
 pub mod assets;
 pub mod autostart;
 pub mod diagram;
+pub mod hotkeys;
 pub mod household;
 pub mod http;
 pub mod media;
 pub mod model;
 pub mod network;
 pub mod placement;
+pub mod queue;
+pub mod recents;
 pub mod settings;
 pub mod shell;
 pub mod sonos;
+pub mod sound;
 pub mod theme;
 pub mod tray;
 pub mod ui;
+pub mod update;
 pub mod xml;
 
 use gpui_kit::{ActivationPolicy, QuitMode};

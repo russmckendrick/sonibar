@@ -1,5 +1,6 @@
 //! What the user has chosen, and where it is kept between launches.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,7 @@ use gpui_kit::{App, Global, WindowAppearance};
 use serde::{Deserialize, Serialize};
 
 use crate::autostart;
+use crate::model::{Scene, SpeakerId};
 use crate::theme::{Palette, ThemeId};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,11 +21,56 @@ pub struct Settings {
     /// Whether to start when the user logs in. The system holds the entry
     /// that makes this happen; this records that it was asked for.
     pub start_at_login: bool,
+    /// Whether to say so when a room moves on to another track.
+    pub notifications: bool,
+    /// The speaker whose room keyboard shortcuts and the tray icon act on.
+    /// Without one, they act on whichever room is listed first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_room: Option<String>,
     /// How the backdrop was chosen before there were three of them. Read so
     /// an older settings file keeps its meaning; never written.
     #[serde(skip_serializing)]
     solid_background: Option<bool>,
+    pub hotkeys: Hotkeys,
+    /// The loudest each speaker may be set from Sonibar, by speaker ID.
+    /// A speaker that is not listed has no limit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub volume_limits: BTreeMap<String, u8>,
+    /// Saved groupings, in the order they were saved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<Scene>,
 }
+
+/// Keyboard shortcuts that work whatever application is in front.
+///
+/// Each is written as modifiers and a key joined by `+`, such as
+/// `ctrl+alt+Space`; an empty one is not registered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub enabled: bool,
+    pub play_pause: String,
+    pub next: String,
+    pub previous: String,
+    pub volume_up: String,
+    pub volume_down: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            play_pause: "ctrl+alt+Space".to_owned(),
+            next: "ctrl+alt+ArrowRight".to_owned(),
+            previous: "ctrl+alt+ArrowLeft".to_owned(),
+            volume_up: "ctrl+alt+ArrowUp".to_owned(),
+            volume_down: "ctrl+alt+ArrowDown".to_owned(),
+        }
+    }
+}
+
+/// The lowest a volume limit can be set, so a slip cannot silence a room.
+pub const LOWEST_VOLUME_LIMIT: u8 = 10;
 
 /// How much of the desktop shows through the popover.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,9 +111,32 @@ impl Settings {
         Self {
             theme,
             backdrop,
-            start_at_login: false,
-            solid_background: None,
+            ..Self::default()
         }
+    }
+
+    /// The loudest a speaker may be set; 100 when it has no limit.
+    pub fn volume_limit(&self, speaker: &SpeakerId) -> u8 {
+        self.volume_limits
+            .get(&speaker.0)
+            .map_or(100, |limit| (*limit).clamp(LOWEST_VOLUME_LIMIT, 100))
+    }
+
+    /// Sets a speaker's volume limit. A limit of 100 is no limit, and is
+    /// not kept.
+    pub fn set_volume_limit(&mut self, speaker: &SpeakerId, limit: u8) {
+        if limit >= 100 {
+            self.volume_limits.remove(&speaker.0);
+        } else {
+            self.volume_limits
+                .insert(speaker.0.clone(), limit.max(LOWEST_VOLUME_LIMIT));
+        }
+    }
+
+    /// Saves a scene, replacing any other with the same name.
+    pub fn save_scene(&mut self, scene: Scene) {
+        self.scenes.retain(|saved| saved.name != scene.name);
+        self.scenes.push(scene);
     }
 
     /// Carries over a choice made in an older version of the settings file.
@@ -239,6 +309,65 @@ mod tests {
 
         assert_eq!(Settings::load(&path), settings);
         assert!(!path.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn scenes_limits_and_shortcuts_survive_a_save_and_load() {
+        use crate::model::SceneRoom;
+
+        let path = scratch_file("everything");
+        let mut settings = Settings::new(ThemeId::Nord, Backdrop::Solid);
+        settings.notifications = true;
+        settings.default_room = Some("RINCON_A".into());
+        settings.hotkeys.enabled = true;
+        settings.hotkeys.next = "cmd+shift+KeyN".into();
+        settings.set_volume_limit(&SpeakerId("RINCON_A".into()), 60);
+        settings.save_scene(Scene {
+            name: "Downstairs".into(),
+            rooms: vec![
+                SceneRoom {
+                    id: "RINCON_A".into(),
+                    volume: 20,
+                },
+                SceneRoom {
+                    id: "RINCON_B".into(),
+                    volume: 14,
+                },
+            ],
+        });
+        settings.save(&path).expect("settings save");
+
+        assert_eq!(Settings::load(&path), settings);
+    }
+
+    #[test]
+    fn volume_limits_are_kept_within_reason() {
+        let mut settings = Settings::default();
+        let speaker = SpeakerId("RINCON_A".into());
+        assert_eq!(settings.volume_limit(&speaker), 100);
+
+        settings.set_volume_limit(&speaker, 3);
+        assert_eq!(settings.volume_limit(&speaker), LOWEST_VOLUME_LIMIT);
+        settings.set_volume_limit(&speaker, 55);
+        assert_eq!(settings.volume_limit(&speaker), 55);
+        // No limit is not written down at all.
+        settings.set_volume_limit(&speaker, 100);
+        assert!(settings.volume_limits.is_empty());
+    }
+
+    #[test]
+    fn saving_a_scene_again_replaces_it() {
+        let mut settings = Settings::default();
+        let scene = |volume| Scene {
+            name: "Evening".into(),
+            rooms: vec![crate::model::SceneRoom {
+                id: "RINCON_A".into(),
+                volume,
+            }],
+        };
+        settings.save_scene(scene(10));
+        settings.save_scene(scene(30));
+        assert_eq!(settings.scenes, [scene(30)]);
     }
 
     #[test]

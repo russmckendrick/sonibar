@@ -1,5 +1,6 @@
-//! Plain HTTP to speakers, for the two things `sonos-sdk` does not expose:
-//! album artwork and the raw group topology.
+//! Plain HTTP to speakers, for what `sonos-sdk` does not expose: album
+//! artwork, the raw group topology, listings of the library and queue, and a
+//! handful of UPnP actions it has no call for.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -34,13 +35,53 @@ pub fn get(url: &str) -> Result<Vec<u8>> {
         .with_context(|| format!("reading {url} failed"))
 }
 
+/// The UPnP services called directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    AvTransport,
+    RenderingControl,
+    ContentDirectory,
+    ZoneGroupTopology,
+    AlarmClock,
+}
+
+impl Service {
+    /// Where on the speaker the service takes its calls.
+    fn path(self) -> &'static str {
+        match self {
+            Self::AvTransport => "MediaRenderer/AVTransport/Control",
+            Self::RenderingControl => "MediaRenderer/RenderingControl/Control",
+            Self::ContentDirectory => "MediaServer/ContentDirectory/Control",
+            Self::ZoneGroupTopology => "ZoneGroupTopology/Control",
+            Self::AlarmClock => "AlarmClock/Control",
+        }
+    }
+
+    fn urn(self) -> &'static str {
+        match self {
+            Self::AvTransport => "urn:schemas-upnp-org:service:AVTransport:1",
+            Self::RenderingControl => "urn:schemas-upnp-org:service:RenderingControl:1",
+            Self::ContentDirectory => "urn:schemas-upnp-org:service:ContentDirectory:1",
+            Self::ZoneGroupTopology => "urn:schemas-upnp-org:service:ZoneGroupTopology:1",
+            Self::AlarmClock => "urn:schemas-upnp-org:service:AlarmClock:1",
+        }
+    }
+}
+
+/// Calls one UPnP action on a speaker, returning the SOAP response body.
+/// `arguments` is the action's argument elements, already XML; anything that
+/// came from elsewhere must be escaped first. A speaker that refuses the
+/// action is an error. Blocks; call from a background thread.
+pub fn call(speaker_ip: &str, service: Service, action: &str, arguments: &str) -> Result<String> {
+    soap(speaker_ip, service.path(), service.urn(), action, arguments)
+}
+
 /// Asks a speaker for the household's group topology, returning the SOAP
 /// response body. Blocks; call from a background thread.
 pub fn zone_group_state(speaker_ip: &str) -> Result<String> {
-    soap(
+    call(
         speaker_ip,
-        "ZoneGroupTopology/Control",
-        "urn:schemas-upnp-org:service:ZoneGroupTopology:1",
+        Service::ZoneGroupTopology,
         "GetZoneGroupState",
         "",
     )
@@ -50,18 +91,18 @@ pub fn zone_group_state(speaker_ip: &str) -> Result<String> {
 /// favourites, returning the SOAP response body. Blocks; call from a
 /// background thread.
 pub fn browse(speaker_ip: &str, object_id: &str) -> Result<String> {
+    browse_up_to(speaker_ip, object_id, 200)
+}
+
+/// As [`browse`], for listings that can run long, such as a queue.
+pub fn browse_up_to(speaker_ip: &str, object_id: &str, count: u32) -> Result<String> {
     let arguments = format!(
-        "<ObjectID>{object_id}</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>\
+        "<ObjectID>{}</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>\
          <Filter>*</Filter><StartingIndex>0</StartingIndex>\
-         <RequestedCount>200</RequestedCount><SortCriteria></SortCriteria>"
+         <RequestedCount>{count}</RequestedCount><SortCriteria></SortCriteria>",
+        crate::xml::escape(object_id)
     );
-    soap(
-        speaker_ip,
-        "MediaServer/ContentDirectory/Control",
-        "urn:schemas-upnp-org:service:ContentDirectory:1",
-        "Browse",
-        &arguments,
-    )
+    call(speaker_ip, Service::ContentDirectory, "Browse", &arguments)
 }
 
 /// Wraps one UPnP action call in its SOAP envelope.

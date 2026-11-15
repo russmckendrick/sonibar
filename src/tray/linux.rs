@@ -13,16 +13,31 @@ use super::{IconRect, TrayEvent, icon};
 pub struct PlatformTray {
     // Dropping the handle would leave the service running with nothing able
     // to stop it, so it is held for the life of the app.
-    _handle: ksni::blocking::Handle<Item>,
+    handle: ksni::blocking::Handle<Item>,
 }
 
 impl PlatformTray {
     pub fn install(events: async_channel::Sender<TrayEvent>) -> Result<Self> {
-        let handle = Item { events }.spawn().context(
+        let item = Item {
+            events,
+            playing: false,
+            tooltip: "Sonibar".to_owned(),
+        };
+        let handle = item.spawn().context(
             "failed to register a tray icon; this desktop needs StatusNotifierItem support \
              (on GNOME, install the AppIndicator extension)",
         )?;
-        Ok(Self { _handle: handle })
+        Ok(Self { handle })
+    }
+
+    pub fn set_status(&mut self, playing: bool, tooltip: &str) {
+        let tooltip = tooltip.to_owned();
+        // `None` only once the service has shut down, when there is no icon
+        // left to change.
+        let _ = self.handle.update(move |item: &mut Item| {
+            item.playing = playing;
+            item.tooltip = tooltip;
+        });
     }
 
     /// X11 trays pass the click position; Wayland ones pass zeroes because
@@ -38,6 +53,8 @@ impl PlatformTray {
 
 struct Item {
     events: async_channel::Sender<TrayEvent>,
+    playing: bool,
+    tooltip: String,
 }
 
 impl ksni::Tray for Item {
@@ -51,7 +68,25 @@ impl ksni::Tray for Item {
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         // Hosts pick the closest size, so offer the common panel heights.
-        [22, 32, 48].into_iter().map(pixmap).collect()
+        [22, 32, 48]
+            .into_iter()
+            .map(|size| pixmap(size, self.playing))
+            .collect()
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip {
+            title: self.tooltip.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn scroll(&mut self, delta: i32, orientation: ksni::Orientation) {
+        // Hosts differ in how much one notch is worth, so only its direction
+        // is used. Away from the user is up.
+        if matches!(orientation, ksni::Orientation::Vertical) && delta != 0 {
+            let _ = self.events.try_send(TrayEvent::Scroll(delta.signum()));
+        }
     }
 
     fn activate(&mut self, x: i32, y: i32) {
@@ -93,8 +128,8 @@ impl ksni::Tray for Item {
 }
 
 /// Renders the glyph in the ARGB byte order StatusNotifierItem expects.
-fn pixmap(size: u32) -> ksni::Icon {
-    let mut data = icon::render(size, [255, 255, 255]).rgba;
+fn pixmap(size: u32, playing: bool) -> ksni::Icon {
+    let mut data = icon::render_state(size, [255, 255, 255], playing).rgba;
     for pixel in data.as_chunks_mut::<4>().0 {
         pixel.rotate_right(1);
     }

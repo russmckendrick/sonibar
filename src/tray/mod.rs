@@ -35,6 +35,9 @@ pub enum TrayEvent {
     Toggle(Option<IconRect>),
     /// "Quit" was chosen from the icon's menu.
     Quit,
+    /// The pointer's wheel was turned over the icon, by this many notches:
+    /// positive for up. Only Linux trays report it.
+    Scroll(i32),
 }
 
 /// Keeps the tray icon alive. Dropping it removes the icon.
@@ -56,5 +59,11 @@ impl Tray {
     /// say (Wayland never reveals it).
     pub fn anchor(&self, reported: Option<IconRect>) -> Option<Bounds<Pixels>> {
         self.inner.anchor(reported)
+    }
+
+    /// Shows whether anything is playing, and says what when the pointer
+    /// rests on the icon.
+    pub fn set_status(&mut self, playing: bool, tooltip: &str) {
+        self.inner.set_status(playing, tooltip);
     }
 }

@@ -4,6 +4,11 @@ Sonibar is an icon in the menu bar (macOS) or system tray (Windows, Linux).
 Click it to show the popover; click away or press <kbd>Esc</kbd> to hide it.
 Right-click the icon for a menu with **Quit Sonibar**.
 
+The icon shows whether anything is playing: its outer arcs are faint while the
+house is quiet. Rest the pointer on it to see what is playing and where. On
+Linux desktops that pass the wheel on to tray icons, scrolling over it turns
+the [default room](#shortcuts) up and down.
+
 ## Rooms
 
 The popover opens on your rooms. Each entry is one room, or one group of rooms
@@ -17,9 +22,41 @@ playing in sync.
 - Speakers bonded into a single room, such as a stereo pair or a soundbar with
   surrounds, appear as that one room.
 - A room playing from a line-in shows a record, which turns while it plays.
+- A room playing a television's sound shows a television, with static on its
+  screen while it plays.
+
+A full card also has:
+
+- **The place in the track**, for anything with a length: drag it to move
+  within the track. Radio, line-in and television have no length, so no line.
+- **Shuffle and repeat**, either side of that line. Repeat steps from off, to
+  the whole queue, to the one track.
+- **Queue** and **Sound** buttons beside the volume, which open the pages
+  described below.
+
+Along the bottom are actions for the whole house: **Pause all** while anything
+is playing, **Group all** to bring every room into the first one listed, and
+any [scenes](#scenes) you have saved.
 
 The buttons at the top of the popover search the network for speakers again,
 and open Media, Network and Settings.
+
+### From the keyboard
+
+With the popover open:
+
+| Key | Does |
+| --- | --- |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rooms; the chosen one is outlined |
+| <kbd>Space</kbd> | Play or pause |
+| <kbd>←</kbd> <kbd>→</kbd> | Volume down and up |
+| <kbd>M</kbd> | Mute or unmute |
+| <kbd>N</kbd> <kbd>P</kbd> | Next and previous track |
+| <kbd>Enter</kbd> | Open or close the room's controls |
+| <kbd>Esc</kbd> | Back, then close |
+
+Until you move with the arrows, the keys act on the first room listed, which
+is whatever is playing.
 
 ## Groups
 
@@ -38,13 +75,55 @@ slider it lists each speaker in the group with:
 The group's slider sets every speaker in it to the same level, which is the way
 to even them out. The speakers' own sliders are for setting them apart again.
 
+### Scenes
+
+A scene is a grouping worth keeping: which rooms play together, and how loud
+each is. With rooms grouped the way you want them, open the group editor (the
+link button) and choose **Save as a scene**. It is named after its rooms and
+appears below the room list; click it to put the rooms back that way. Rooms
+playing with the scene's first room that the scene does not include are sent
+off on their own. Forget a scene from Settings.
+
+## Queue
+
+The queue button on a room's card lists what the room has lined up. Click a
+track to play it. Each track has arrows to move it up or down and a cross to
+remove it, and the bin at the top empties the queue. The track that is playing
+is marked.
+
+Queues longer than 500 tracks are shown cut short.
+
+## Sound
+
+The sound button on a room's card opens that speaker's settings. For a group,
+pick which speaker at the top: each has a sound of its own.
+
+- **Tone**: bass, treble and loudness.
+- **Home theatre**, on soundbars and the Amp: night sound and speech
+  enhancement, and the sub's level where the room has one.
+- **Crossfade** and a **sleep timer**, which belong to whatever the speaker is
+  playing with, so they are shared by a group.
+- **Volume limit**: the loudest Sonibar will set this speaker. A group's slider
+  stops at its most limited speaker. The limit holds Sonibar's own sliders,
+  keys and shortcuts; the Sonos app and the speaker's buttons are not held
+  to it.
+
 ## Media
 
-Media lists what your Sonos system has saved:
+Media lists what your Sonos system has saved, and what it can play from:
 
+- **Recently played**: the last few things started from Sonibar;
 - **Favourites**, including anything you have saved from a streaming service;
 - **Sonos playlists**;
-- **Line-in**, for each speaker that has a line-in socket.
+- **Radio**, for stations saved under My Radio Stations;
+- **Music library**, if one is shared with your system: its artists, albums,
+  genres, tracks and imported playlists. Click through to look inside; the
+  play button on an album or artist plays all of it;
+- **Line-in**, for each speaker that has a line-in socket;
+- **Television**, for each soundbar. This switches that speaker to its TV
+  input, whichever room is picked above.
+
+Type in the **Filter** box to narrow the lists down.
 
 Pick the room to play in at the top, then click an item. A single stream
 replaces what the room is playing. An album or playlist is added to the room's
@@ -84,6 +163,12 @@ its details in place.
 The map shows what your system reports. It does not show which wireless speaker
 relays through which, because speakers do not say.
 
+## Alarms
+
+Settings opens with **Alarms**: the alarms your system has, each with its
+time, days, room and a switch. Alarms are added, and their times changed, in
+the Sonos app; here they can be switched on and off.
+
 ## Settings
 
 **Theme.** A neutral *System* theme follows your operating system's light or
@@ -101,7 +186,36 @@ Sonibar is running from when you switch it on, so move the app to where you
 want to keep it first. It is refreshed each time Sonibar starts, so if you do
 move the app later, opening it once puts things right.
 
-**About** has the version, and a button to quit.
+**Track notifications.** Shows a notification when a room moves on to another
+track. Off unless you switch it on. What was already playing when Sonibar
+started is not announced, and nor are line-in or television.
+
+### Shortcuts
+
+**Global shortcuts** work whatever application is in front. Off unless you
+switch them on. They act on the room chosen under **They control**: a
+particular room, or whatever is playing.
+
+| Shortcut | Does |
+| --- | --- |
+| <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> | Play or pause |
+| <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>→</kbd> | Next track |
+| <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>←</kbd> | Previous track |
+| <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>↑</kbd> | Volume up |
+| <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>↓</kbd> | Volume down |
+
+To change one, quit Sonibar, edit it under `[hotkeys]` in `config.toml`
+(below), and start Sonibar again. Each is modifiers and a key joined by `+`:
+`ctrl`, `alt`, `shift` and `cmd` (or `super`), then a key such as `Space`,
+`ArrowUp`, `KeyN` or `F9`. Leave one empty to do without it. A media key such
+as `MediaPlayPause` can be used where the system lets an application claim
+it. A shortcut Sonibar cannot make sense of is shown in red.
+
+On Linux, global shortcuts need X11; under Wayland the compositor does not let
+applications register them.
+
+**About** has the version, a button to check for a newer one, and a button to
+quit. The check asks GitHub for the latest release, and only when you click.
 
 ### Where settings are kept
 
@@ -117,7 +231,35 @@ Your choices are saved to `config.toml`:
 theme = "tokyo-night"
 backdrop = "clear"
 start_at_login = true
+notifications = false
+default_room = "RINCON_347E5C0CF1E201400"
+
+[hotkeys]
+enabled = true
+play_pause = "ctrl+alt+Space"
+next = "ctrl+alt+ArrowRight"
+previous = "ctrl+alt+ArrowLeft"
+volume_up = "ctrl+alt+ArrowUp"
+volume_down = "ctrl+alt+ArrowDown"
+
+[volume_limits]
+RINCON_347E5C0CF1E201400 = 60
+
+[[scenes]]
+name = "Kitchen + Dining Room"
+
+[[scenes.rooms]]
+id = "RINCON_347E5C0CF1E201400"
+volume = 25
+
+[[scenes.rooms]]
+id = "RINCON_949F3E1A2B3C01400"
+volume = 18
 ```
+
+Rooms are written as speaker IDs, so the default room, volume limits and
+scenes are easier to set from the popover than by hand. What was recently
+played is kept beside the settings, in `recents.toml`.
 
 Start at login is a Launch Agent on macOS
 (`~/Library/LaunchAgents/Sonibar.plist`), a value under the current user's

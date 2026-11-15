@@ -22,8 +22,21 @@ const ARC_RADII: [f32; 3] = [4.0, 7.5, 11.0];
 /// Each arc sweeps this far either side of straight down.
 const ARC_HALF_SWEEP_DEGREES: f32 = 60.0;
 
-/// Renders the glyph in a single colour, with coverage in the alpha channel.
-pub fn render(size: u32, [red, green, blue]: [u8; 3]) -> IconImage {
+/// How strongly the outer two arcs are drawn when nothing is playing: the
+/// sound has stopped spreading, but the mark is still recognisable.
+const IDLE_WAVES: f32 = 0.35;
+
+/// Renders the glyph in a single colour, with coverage in the alpha channel,
+/// as it looks while something is playing.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn render(size: u32, colour: [u8; 3]) -> IconImage {
+    render_state(size, colour, true)
+}
+
+/// Renders the glyph for a household that is playing, or one that is not, in
+/// which case the outer arcs are faint.
+pub fn render_state(size: u32, [red, green, blue]: [u8; 3], playing: bool) -> IconImage {
+    let waves = if playing { 1.0 } else { IDLE_WAVES };
     let scale = GRID / size as f32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
 
@@ -34,7 +47,9 @@ pub fn render(size: u32, [red, green, blue]: [u8; 3]) -> IconImage {
             let py = (y as f32 + 0.5) * scale;
             // Dividing by `scale` turns the distance back into output pixels,
             // so the edge is antialiased over exactly one pixel at any size.
-            let alpha = (0.5 - glyph_distance(px, py) / scale).clamp(0.0, 1.0);
+            let coverage = |distance: f32| (0.5 - distance / scale).clamp(0.0, 1.0);
+            let (core, outer) = glyph_distances(px, py);
+            let alpha = coverage(core).max(coverage(outer) * waves);
             rgba.extend_from_slice(&[red, green, blue, (alpha * 255.0).round() as u8]);
         }
     }
@@ -42,15 +57,18 @@ pub fn render(size: u32, [red, green, blue]: [u8; 3]) -> IconImage {
     IconImage { size, rgba }
 }
 
-/// Signed distance from a point to the glyph: negative inside, positive outside.
-fn glyph_distance(x: f32, y: f32) -> f32 {
+/// Signed distances from a point to the two parts of the glyph, negative
+/// inside and positive outside: the bar with the arc nearest it, and the two
+/// arcs beyond.
+fn glyph_distances(x: f32, y: f32) -> (f32, f32) {
     let bar = segment(x, y, (5.0, 4.5), (19.0, 4.5));
-    let arcs = ARC_RADII
-        .into_iter()
-        .map(|radius| arc(x - ARC_CENTRE.0, y - ARC_CENTRE.1, radius))
-        .fold(f32::INFINITY, f32::min);
+    let [inner, middle, outer] =
+        ARC_RADII.map(|radius| arc(x - ARC_CENTRE.0, y - ARC_CENTRE.1, radius));
 
-    bar.min(arcs) - HALF_STROKE
+    (
+        bar.min(inner) - HALF_STROKE,
+        middle.min(outer) - HALF_STROKE,
+    )
 }
 
 /// Distance from a point to the line segment between `a` and `b`.
@@ -118,6 +136,22 @@ mod tests {
         }
         // Arcs do not wrap round above their centre.
         assert_eq!(alpha(&image, 24, 12), 0);
+    }
+
+    #[test]
+    fn an_idle_household_has_faint_outer_arcs() {
+        let playing = render_state(48, [0, 0, 0], true);
+        let idle = render_state(48, [0, 0, 0], false);
+        assert_eq!(playing, render(48, [0, 0, 0]));
+        // The bar and the arc nearest it are as solid as ever.
+        assert_eq!(alpha(&idle, 24, 8), 255);
+        assert_eq!(alpha(&idle, 24, 23), 255);
+        // The two beyond are there, but faint.
+        for y in [30, 37] {
+            let faint = alpha(&idle, 24, y);
+            assert!((60..130).contains(&faint), "arc at y={y} is {faint}");
+        }
+        assert_eq!(alpha(&idle, 24, 27), 0);
     }
 
     #[test]

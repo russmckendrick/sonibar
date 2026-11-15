@@ -30,8 +30,24 @@ on: dragging a volume slider queues a command per step, and only the last one
 for each room is sent.
 
 A few things `sonos-sdk` does not expose are done over plain HTTP
-(`src/http.rs`): album artwork, the household's favourites and playlists, and
-the raw topology, which is where bonded speakers and network details come from.
+(`src/http.rs`): album artwork, listings (favourites, playlists, the music
+library, a room's queue), the raw topology, which is where bonded speakers and
+network details come from, and a handful of UPnP actions with no SDK call:
+home theatre settings, reordering a queue, and alarms.
+
+Speakers do not announce everything. A room's play mode and its place in the
+current track have to be asked for, so the worker keeps the last answer and
+asks again when a refresh is due, when a command could have changed them, and,
+for the place in the track, whenever the room is playing. The UI counts the
+seconds forward itself between answers.
+
+## Outside the popover
+
+`Shell` keeps going while the popover is closed. It observes `Household` to
+keep the tray icon's state and tooltip current and to raise a notification
+when a room changes track, and it owns the global shortcuts, which act on the
+default room. None of this exists in UI tests, which build a `PopoverView`
+on a fixture household and never start a `Shell`.
 
 ## Volume in a group
 
@@ -44,16 +60,23 @@ the group to the same level; the per-speaker sliders set them apart again.
 | Module | Responsibility |
 | --- | --- |
 | `tray/` | The tray icon: `tray-icon` on macOS and Windows, `ksni` on Linux. The icon itself is drawn in code. |
-| `shell.rs` | Opens and closes the popover window in response to tray events. |
+| `shell.rs` | Opens and closes the popover window in response to tray events, and runs what goes on while it is closed. |
+| `hotkeys.rs` | Global keyboard shortcuts, registered with the system. |
+| `announce.rs` | The tray icon's status, and notifications when a room changes track. |
 | `placement.rs` | Decides where the popover goes on screen. |
-| `ui/` | The popover's pages (rooms, media, network map, speaker, settings) and the glass styling they are built from. |
+| `ui/` | The popover's pages (rooms, queue, sound, media and the music library, alarms, network map, speaker, settings) and the glass styling they are built from. |
 | `theme.rs` | The colour themes: six colours each, from which everything else is derived. |
 | `settings.rs` | The user's choices and the file they are saved in. |
 | `autostart.rs` | Starting at login, per platform. |
 | `assets.rs` | The embedded icons. |
 | `household.rs` | UI-side state, updated optimistically and corrected by the worker. |
 | `sonos.rs` | The worker thread owning all blocking network calls to the speakers. |
-| `media.rs` | Favourites, playlists and line-in sources, read from a speaker's listing. |
+| `media.rs` | Favourites, playlists, radio stations, the music library and line-in sources, read from a speaker's listing. |
+| `queue.rs` | A room's queue, read from the same kind of listing. |
+| `sound.rs` | A speaker's tone and home theatre settings, crossfade and sleep timer. |
+| `alarms.rs` | The household's alarms: reading them and switching one on or off. |
+| `recents.rs` | What was played from Sonibar lately, and the file it is kept in. |
+| `update.rs` | Asking GitHub for the latest release, when the user asks. |
 | `network.rs` | Each speaker's network details, read from the household topology. |
 | `diagram.rs` | The network map's layout, and the same map as Mermaid text. |
 | `xml.rs` | The little XML reading the modules above need. |

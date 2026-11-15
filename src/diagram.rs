@@ -395,6 +395,8 @@ mod tests {
             art_url: None,
             volume: 20,
             muted: false,
+            mode: Default::default(),
+            progress: None,
         }
     }
 
