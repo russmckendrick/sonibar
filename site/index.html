@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-dark="true" data-backdrop="clear">
+<html lang="en" data-theme="system" data-backdrop="clear">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,65 +15,25 @@
 <meta property="og:description" content="Every room, one click away. A tray-only Sonos controller for macOS, Windows and Linux, in twelve themes.">
 <meta property="og:image" content="https://sonibar.app/logo.png">
 <meta name="twitter:card" content="summary">
+<!-- theme.css and theme.js are written from the app's own themes by
+     `cargo run --example site-styles`; they are not edited by hand. -->
+<link rel="stylesheet" href="theme.css">
+<script src="theme.js"></script>
 <script>
-  // Apply the saved theme before first paint so the page never flashes.
-  try {
-    var s = JSON.parse(localStorage.getItem('sonibar') || '{}');
-    if (s.backdrop) document.documentElement.dataset.backdrop = s.backdrop;
-    if (s.theme) document.documentElement.dataset.theme = s.theme;
-  } catch (e) {}
+  // Before first paint: the theme the visitor chose last time, or failing
+  // that, one picked at random.
+  (function () {
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem('sonibar') || '{}'); } catch (e) {}
+    var known = function (list, slug) { return list.some(function (item) { return item.slug === slug; }); };
+    var themes = window.SONIBAR.themes, backdrops = window.SONIBAR.backdrops;
+    var root = document.documentElement;
+    root.dataset.theme = known(themes, saved.theme) ? saved.theme : themes[Math.floor(Math.random() * themes.length)].slug;
+    root.dataset.backdrop = known(backdrops, saved.backdrop) ? saved.backdrop : backdrops[0].slug;
+  })();
 </script>
 <style>
-/* A theme is five colours, exactly as in the app's src/theme.rs. Everything
-   else on the page is derived from them, as src/ui/glass.rs does. */
-@property --bg        { syntax: '<color>'; inherits: true; initial-value: #1C1C1E; }
-@property --surface   { syntax: '<color>'; inherits: true; initial-value: #2E2E31; }
-@property --text      { syntax: '<color>'; inherits: true; initial-value: #F2F2F0; }
-@property --accent    { syntax: '<color>'; inherits: true; initial-value: #F0764A; }
-@property --on-accent { syntax: '<color>'; inherits: true; initial-value: #1C1C1E; }
-
-:root {
-  --tint-o: .42; --panel-o: .42;
-  --edge: rgb(255 255 255 / .14);
-  --sheen: rgb(255 255 255 / .05);
-  --shadow: rgb(0 0 0 / .22);
-  --wash-o: 13%;
-  --danger: #FF8A80;
-
-  --text-dim: color-mix(in srgb, var(--text) 68%, var(--bg));
-  --text-faint: color-mix(in srgb, var(--text) 45%, var(--bg));
-  --tint: color-mix(in srgb, var(--bg) calc(var(--tint-o) * 100%), transparent);
-  --panel: color-mix(in srgb, var(--surface) calc(var(--panel-o) * 100%), transparent);
-  --panel-edge: color-mix(in srgb, var(--text) 9%, transparent);
-  --control: color-mix(in srgb, var(--text) 8%, transparent);
-  --control-hover: color-mix(in srgb, var(--text) 14%, transparent);
-  --control-active: color-mix(in srgb, var(--text) 20%, transparent);
-  --accent-wash: color-mix(in srgb, var(--accent) var(--wash-o), transparent);
-  --accent-2: var(--accent);
-  --accent-3: var(--accent);
-
-  transition: --bg .5s ease, --surface .5s ease, --text .5s ease, --accent .5s ease, --on-accent .5s ease;
-  color-scheme: dark;
-}
-@supports (color: oklch(from red l c h)) {
-  :root {
-    --accent-2: oklch(from var(--accent) l c calc(h + 75));
-    --accent-3: oklch(from var(--accent) l c calc(h - 70));
-  }
-}
-:root[data-dark="false"] {
-  --edge: rgb(255 255 255 / .7);
-  --sheen: rgb(255 255 255 / .35);
-  --shadow: rgb(0 0 0 / .07);
-  --wash-o: 10%;
-  --danger: #C62828;
-  color-scheme: light;
-}
-:root[data-backdrop="solid"]                       { --tint-o: 1;   --panel-o: .6; }
-:root[data-backdrop="frosted"]                     { --tint-o: .72; --panel-o: .55; }
-:root[data-backdrop="frosted"][data-dark="false"]  { --tint-o: .64; --panel-o: .6; }
-:root[data-backdrop="clear"][data-dark="false"]    { --tint-o: .36; --panel-o: .46; }
-
+/* Every colour used below is a custom property set by theme.css. */
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -144,10 +104,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.03; letter-spacing: -.035em; font-weight: 750; margin: 28px 0 16px; text-wrap: balance; }
 h1 em { font-style: normal; }
 .lede { font-size: 19px; color: rgb(255 255 255 / .82); max-width: 24em; text-wrap: pretty; }
-.picker { max-width: 560px; margin: 28px 0; padding: 12px; border-radius: 18px; color: var(--text); text-shadow: none; font-size: 13px; line-height: 1.35; display: flex; flex-direction: column; gap: 8px; }
-.picker .tiles { grid-template-columns: repeat(3, 1fr); }
-.picker .appearance { flex-direction: row; align-items: center; justify-content: space-between; padding: 8px 8px 8px 12px; }
-.picker .seg { width: 260px; max-width: 62%; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.btn.glass { color: var(--text); }
 
 /* ---- the popover, drawn to the app's own measurements ---- */
 .stage { width: 372px; max-width: 100%; justify-self: end; min-height: 640px; }
@@ -305,6 +263,9 @@ div.art.idle { font-size: 34px; color: var(--text-dim); }
 .who2 span + span { font-size: 11px; }
 .who2 .gone { color: var(--danger); }
 .factpanel { padding: 0 12px; }
+.factpanel.compact .factrow { height: 30px; }
+.who2.compact .tile { width: 46px; height: 46px; border-radius: 11px; font-size: 26px; }
+.who2 .tile.missing { background: none; border-style: dashed; color: var(--text-faint); }
 .factrow { align-items: center; height: 34px; font-size: 12px; }
 .factrow + .factrow { border-top: 1px solid var(--panel-edge); }
 .factrow span { color: var(--text-dim); }
@@ -341,7 +302,7 @@ input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; back
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
 input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
 
-.label { font-size: 12px; color: var(--text-faint); padding: 2px 4px; }
+.label { font-size: 11px; color: var(--text-dim); padding: 2px 4px; }
 .settings { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 14px; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .theme {
@@ -374,14 +335,12 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
   .hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0; min-height: 0; padding-bottom: 56px; }
   .intro { display: contents; }
   .lede { margin: 0 auto; }
-  .intro > .btn { margin-top: 28px; }
+  .cta { justify-content: center; margin-top: 28px; }
   .stage { order: 2; margin-top: 40px; text-align: left; min-height: 0; }
-  .picker { order: 3; width: 100%; margin: 24px 0 0; text-align: left; }
   footer { height: auto; padding-bottom: 24px; text-align: center; }
 }
-@media (max-width: 560px) { .wrap { padding: 0 16px; } .picker .tiles { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .wrap { padding: 0 16px; } }
 @media (prefers-reduced-motion: reduce) {
-  :root { transition: none; }
   .marquee span, .record .label, .hub::before, .spk.on::before, .mcard, .spin { animation: none; }
   .popover { transition: none; }
 }
@@ -394,11 +353,10 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
       <a class="brand" href="https://github.com/russmckendrick/sonibar"><span class="mark"><i class="i" style="--i:url(icons/sonibar.svg)"></i></span>Sonibar</a>
       <h1>Sonos, in your <em>menu bar</em>.</h1>
       <p class="lede">Play, skip, volume and grouping for every room. macOS, Windows and Linux.</p>
-      <div class="picker glass">
-        <div class="tiles" role="radiogroup" aria-label="Theme" data-themes></div>
-        <div class="panel appearance"><span>Background</span><div class="seg" role="radiogroup" aria-label="Background" data-backdrops></div></div>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
+        <button class="btn glass" id="change-theme">Change theme</button>
       </div>
-      <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
     </div>
 
     <!-- A working model of the popover, driven by app.js. -->
@@ -421,7 +379,7 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             </div>
             <div class="label" style="padding-top:8px">About</div>
             <div class="panel appearance">
-              <span>Sonibar 0.1.0</span>
+              <span id="version">Sonibar</span>
               <span class="hint">An unofficial, independent project. Not affiliated with, endorsed by, or connected to Sonos, Inc.</span>
             </div>
           </div>
@@ -433,94 +391,47 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
 <footer class="wrap">Free and open source. Unofficial: not affiliated with or endorsed by Sonos, Inc.</footer>
 
 <script>
-// The palettes from src/theme.rs: [slug, name, dark, background, surface, text, accent, on-accent].
-const THEMES = [
-  ['system',           'System',           null],
-  ['catppuccin-latte', 'Catppuccin Latte', false, '#EFF1F5', '#DCE0E8', '#4C4F69', '#8839EF', '#EFF1F5'],
-  ['catppuccin-mocha', 'Catppuccin Mocha', true,  '#1E1E2E', '#313244', '#CDD6F4', '#CBA6F7', '#1E1E2E'],
-  ['dracula',          'Dracula',          true,  '#282A36', '#44475A', '#F8F8F2', '#BD93F9', '#282A36'],
-  ['gruvbox-dark',     'Gruvbox Dark',     true,  '#282828', '#3C3836', '#EBDBB2', '#FE8019', '#282828'],
-  ['gruvbox-light',    'Gruvbox Light',    false, '#FBF1C7', '#EBDBB2', '#3C3836', '#D65D0E', '#FBF1C7'],
-  ['nord',             'Nord',             true,  '#2E3440', '#3B4252', '#ECEFF4', '#88C0D0', '#2E3440'],
-  ['one-dark',         'One Dark',         true,  '#282C34', '#353B45', '#ABB2BF', '#61AFEF', '#282C34'],
-  ['rose-pine',        'Rosé Pine',        true,  '#191724', '#26233A', '#E0DEF4', '#EBBCBA', '#191724'],
-  ['solarized-dark',   'Solarized Dark',   true,  '#002B36', '#073642', '#93A1A1', '#268BD2', '#FDF6E3'],
-  ['solarized-light',  'Solarized Light',  false, '#FDF6E3', '#EEE8D5', '#073642', '#268BD2', '#FDF6E3'],
-  ['tokyo-night',      'Tokyo Night',      true,  '#1A1B26', '#24283B', '#C0CAF5', '#7AA2F7', '#1A1B26'],
-];
-const SYSTEM = {
-  light: [false, '#F3F3F1', '#FFFFFF', '#1D1D1B', '#D4552B', '#FFFFFF'],
-  dark:  [true,  '#1C1C1E', '#2E2E31', '#F2F2F0', '#F0764A', '#1C1C1E'],
-};
-const BACKDROPS = [
-  ['clear',   'Clear',   'The desktop shows through.'],
-  ['frosted', 'Frosted', 'A hint of the desktop shows through.'],
-  ['solid',   'Solid',   'Nothing shows through.'],
-];
-
+// The theme and background pickers on the popover's Settings page. The
+// themes themselves, and their names, come from theme.css and theme.js.
+const { themes, backdrops, version } = window.SONIBAR;
+const HINTS = { clear: 'The desktop shows through.', frosted: 'A hint of the desktop.', solid: 'Nothing shows through.' };
 const root = document.documentElement;
-const prefersDark = matchMedia('(prefers-color-scheme: dark)');
-const state = { theme: root.dataset.theme || 'system', backdrop: root.dataset.backdrop || 'clear' };
-if (!THEMES.some(t => t[0] === state.theme)) state.theme = 'system';
-if (!BACKDROPS.some(b => b[0] === state.backdrop)) state.backdrop = 'clear';
+document.getElementById('version').textContent = 'Sonibar ' + version;
 
-const palette = slug => {
-  const theme = THEMES.find(t => t[0] === slug);
-  return theme[2] === null ? SYSTEM[prefersDark.matches ? 'dark' : 'light'] : theme.slice(2);
-};
-
-function apply() {
-  const [dark, bg, surface, text, accent, onAccent] = palette(state.theme);
-  root.dataset.dark = dark;
-  root.dataset.theme = state.theme;
-  root.dataset.backdrop = state.backdrop;
-  const set = (name, value) => root.style.setProperty(name, value);
-  set('--bg', bg); set('--surface', surface); set('--text', text); set('--accent', accent); set('--on-accent', onAccent);
-
-  document.querySelectorAll('.theme').forEach(tile => {
-    tile.setAttribute('aria-checked', tile.dataset.slug === state.theme);
-    if (tile.dataset.slug === 'system') paint(tile, palette('system'));
-  });
-  document.querySelectorAll('[data-backdrops] button').forEach(button =>
-    button.setAttribute('aria-checked', button.dataset.slug === state.backdrop));
-  const hint = BACKDROPS.find(b => b[0] === state.backdrop)[2];
-  document.querySelectorAll('[data-hint]').forEach(el => el.textContent = hint);
-  try { localStorage.setItem('sonibar', JSON.stringify(state)); } catch (e) {}
-}
-
-function paint(tile, [, bg, , text, accent]) {
-  const swatch = tile.querySelector('.sw') || tile;
-  swatch.style.setProperty('--b', bg);
-  swatch.style.setProperty('--t', text);
-  swatch.style.setProperty('--a', accent);
+function choose(change) {
+  Object.assign(root.dataset, change);
+  const { theme, backdrop } = root.dataset;
+  document.querySelectorAll('.theme').forEach(tile => tile.setAttribute('aria-checked', tile.dataset.slug === theme));
+  document.querySelectorAll('[data-backdrops] button').forEach(button => button.setAttribute('aria-checked', button.dataset.slug === backdrop));
+  document.querySelectorAll('[data-hint]').forEach(hint => hint.textContent = HINTS[backdrop] || '');
+  // Only a choice the visitor made is remembered; otherwise each visit
+  // gets a theme at random.
+  if (change) { try { localStorage.setItem('sonibar', JSON.stringify({ theme, backdrop })); } catch (e) {} }
 }
 
 document.querySelectorAll('[data-themes]').forEach(group => {
-  for (const [slug, name] of THEMES) {
+  for (const { slug, name } of themes) {
     const tile = document.createElement('button');
     tile.className = 'theme';
     tile.dataset.slug = slug;
     tile.setAttribute('role', 'radio');
-    tile.innerHTML = '<span class="sw"></span><span class="tn"></span><i class="i" style="--i:url(icons/check.svg)"></i>';
+    tile.innerHTML = `<span class="sw" data-swatch="${slug}"></span><span class="tn"></span><i class="i" style="--i:url(icons/check.svg)"></i>`;
     tile.querySelector('.tn').textContent = name;
-    paint(tile, palette(slug));
-    tile.addEventListener('click', () => { state.theme = slug; apply(); });
+    tile.addEventListener('click', () => choose({ theme: slug }));
     group.append(tile);
   }
 });
 document.querySelectorAll('[data-backdrops]').forEach(group => {
-  for (const [slug, name] of BACKDROPS) {
+  for (const { slug, name } of backdrops) {
     const button = document.createElement('button');
     button.dataset.slug = slug;
     button.setAttribute('role', 'radio');
     button.textContent = name;
-    button.addEventListener('click', () => { state.backdrop = slug; apply(); });
+    button.addEventListener('click', () => choose({ backdrop: slug }));
     group.append(button);
   }
 });
-prefersDark.addEventListener('change', apply);
-apply();
-
+choose();
 </script>
 <script src="app.js"></script>
 </body>

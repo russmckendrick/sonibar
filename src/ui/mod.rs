@@ -5,6 +5,7 @@ mod map;
 mod marquee;
 mod media;
 mod network;
+pub mod site;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -464,6 +465,18 @@ impl PopoverView {
         .child(
             h_flex()
                 .gap_0p5()
+                .child(
+                    glass::icon_button(
+                        "rediscover",
+                        AppIcon::Refresh,
+                        "Search for speakers",
+                        30.0,
+                        glass,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send(Command::Rediscover, cx);
+                    })),
+                )
                 .child(
                     glass::icon_button("media", AppIcon::Media, "Media", 30.0, glass).on_click(
                         cx.listener(|this, _, window, cx| this.show(Page::Media, window, cx)),
@@ -1517,6 +1530,22 @@ mod tests {
             assert!(window.try_find("member-1-RINCON_A").is_none());
         })
         .expect("the window is open");
+    }
+
+    #[gpui_kit::test]
+    fn refresh_on_the_main_page_searches_for_speakers(cx: &mut TestAppContext) {
+        let rooms = vec![room("RINCON_A", "Bedroom", Transport::Stopped)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("rediscover", cx);
+        })
+        .expect("the window is open");
+
+        assert_eq!(log.take(), [Command::Rediscover]);
+        let connection = cx.read(|cx| household.read(cx).connection().clone());
+        assert_eq!(connection, Connection::Searching);
     }
 
     #[gpui_kit::test]

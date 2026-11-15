@@ -81,6 +81,8 @@ const ui = {
   inspecting: new Set(),
   selected: null,
   asked: new Set(),      // speakers that have answered with their details
+  wholeRoom: false,      // whether the speaker page shows every speaker in a room
+  searching: false,
 };
 
 let albums = [];
@@ -298,18 +300,19 @@ function header() {
     const rooms = groups.length === 1 ? '1 room' : `${groups.length} rooms`;
     return `<div class="head">
       <span class="tile">${icon('sonibar')}</span>
-      <div class="titles"><div class="name">Sonibar</div><div class="status">${playing ? `${rooms} · ${playing} playing` : rooms}</div></div>
+      <div class="titles"><div class="name">Sonibar</div><div class="status">${ui.searching ? 'Searching…' : playing ? `${rooms} · ${playing} playing` : rooms}</div></div>
+      <button class="ib" aria-label="Search for speakers" title="Search for speakers" data-act="search">${icon('arrow-clockwise')}</button>
       <button class="ib" aria-label="Media" title="Media" data-act="page" data-id="media">${icon('playlist')}</button>
       <button class="ib" aria-label="Network" title="Network" data-act="page" data-id="network">${icon('wifi-high')}</button>
       <button class="ib" aria-label="Settings" title="Settings" data-act="page" data-id="settings">${icon('gear-six')}</button>
     </div>`;
   }
-  const title = { media: 'Media', network: 'Network', speaker: 'Speaker' }[ui.page];
+  const title = { media: 'Media', network: 'Network', speaker: ui.wholeRoom ? esc(NODES.find(n => n.id === ui.selected).room) : 'Speaker' }[ui.page];
   const parent = ui.page === 'speaker' ? 'network' : 'rooms';
   return `<div class="head">
     <button class="ib back" aria-label="Back" title="Back" data-act="page" data-id="${parent}">${icon('caret-left')}</button>
     <div class="titles"><div class="name">${title}</div></div>
-    ${ui.page === 'network' ? `<button class="ib" aria-label="Search for speakers again" title="Search for speakers again" data-act="page" data-id="rooms">${icon('arrow-clockwise')}</button>` : ''}
+    ${ui.page === 'network' ? `<button class="ib" aria-label="Search for speakers again" title="Search for speakers again" data-act="search">${icon('arrow-clockwise')}</button>` : ''}
   </div>`;
 }
 
@@ -376,7 +379,9 @@ function row(g) {
   </div>`;
 }
 
-const roomsPage = () => `<div class="body"><div class="rooms">${sortedGroups().map(g => isFull(g) ? card(g) : row(g)).join('')}</div></div>`;
+const roomsPage = () => ui.searching
+  ? '<div class="body"><div class="wait" style="flex-direction:column;align-items:center;gap:12px;padding-top:72px;color:var(--text-dim)"><span class="spin big"></span>Looking for speakers…</div></div>'
+  : `<div class="body"><div class="rooms">${sortedGroups().map(g => isFull(g) ? card(g) : row(g)).join('')}</div></div>`;
 
 function mediaRow(kind, index, title, description, art) {
   const tile = art ? `<img class="art" src="${esc(art)}" alt="" loading="lazy">`
@@ -444,7 +449,7 @@ function mapView() {
         <span class="t"><b>${esc(p.title)}</b><span>${esc(p.detail)}</span></span>
       </button>`).join('')}</div>`).join('');
     return `<div class="mcard${c.playing ? ' playing' : ''}" style="top:${c.top}px;height:${c.height}px;animation-delay:${(0.2 + index * 0.045).toFixed(3)}s">
-      <button class="mhead${single ? '' : ' multi'}" aria-label="Details for ${esc(c.title)}, ${esc(c.detail)}" data-act="node" data-id="${c.id}">
+      <button class="mhead${single ? '' : ' multi'}" aria-label="Details for ${esc(c.title)}, ${esc(c.detail)}" data-act="${single ? 'node' : 'room'}" data-id="${c.id}">
         ${single ? spk(c.model, 24, c.playing, false, index * 0.3) : ''}
         <span class="t"><b>${esc(c.title)}</b><span>${esc(c.detail)}</span></span>${badge}
       </button>
@@ -494,18 +499,30 @@ function networkPage() {
     <div class="body"><div style="padding:0 12px 12px">${map ? mapView() : listView()}</div></div>`;
 }
 
+// One speaker has the page to itself, with its details under headings. A
+// room's speakers each get a single list, so that all of them fit.
 function speakerPage() {
-  const node = NODES.find(n => n.id === ui.selected);
-  const what = [node.role && ROLES[node.role].name, node.model].filter(Boolean).join(' · ');
-  const sections = facts(node).map(([title, list]) =>
-    `<div class="sect" style="padding-top:4px">${title}</div><div class="panel factpanel">${list.map(([label, value]) =>
-      `<div class="factrow"><span>${label}</span><b>${esc(value)}</b></div>`).join('')}</div>`).join('');
-  return `<div class="body"><div class="pagebody">
-    <div class="who2"><span class="tile"${node.missing ? ' style="color:var(--text-faint)"' : ''}>${speakerIcon(node.model)}</span>
-      <div><b>${esc(node.room)}</b><span>${esc(what)}</span><span${node.missing ? ' class="gone"' : ''}>${esc(link(node))}</span></div></div>
-    ${sections}
-    ${ui.asked.has(node.id) ? '' : '<div class="wait" style="padding:12px 0"><span class="spin"></span></div>'}
-  </div></div>`;
+  const nodes = NODES
+    .filter(n => n.id === ui.selected || (ui.wholeRoom && n.bondedTo === ui.selected))
+    .sort((a, b) => (!!a.bondedTo - !!b.bondedTo) || ((a.role ? ROLES[a.role].order : -1) - (b.role ? ROLES[b.role].order : -1)));
+  const alone = nodes.length === 1;
+  const rows = list => `<div class="panel factpanel${alone ? '' : ' compact'}">${list.map(([label, value]) =>
+    `<div class="factrow"><span>${label}</span><b>${esc(value)}</b></div>`).join('')}</div>`;
+
+  const blocks = nodes.map(node => {
+    const name = !alone && node.role ? ROLES[node.role].name : !alone && !node.bondedTo ? 'Main speaker' : node.room;
+    const what = [alone && node.role && ROLES[node.role].name, node.model].filter(Boolean).join(' · ');
+    const sections = facts(node);
+    const lists = alone
+      ? sections.map(([title, list]) => `<div class="sect" style="padding-top:4px">${title}</div>${rows(list)}`).join('')
+      : rows(sections.flatMap(([, list]) => list));
+    return `<div class="who2${alone ? '' : ' compact'}"><span class="tile${node.missing ? ' missing' : ''}">${speakerIcon(node.model)}</span>
+        <div><b>${esc(name)}</b><span>${esc(what)}</span><span${node.missing ? ' class="gone"' : ''}>${esc(link(node))}</span></div></div>
+      ${lists}
+      ${ui.asked.has(node.id) || node.missing ? '' : '<div class="wait" style="padding:12px 0"><span class="spin"></span></div>'}
+      ${alone ? '' : '<div style="height:8px"></div>'}`;
+  }).join('');
+  return `<div class="body"><div class="pagebody">${blocks}</div></div>`;
 }
 
 // The height the popover wants, as the app works it out.
@@ -631,7 +648,17 @@ const actions = {
     navigator.clipboard.writeText(mermaid()).then(done, done);
     return false;
   },
-  node(id) { ui.selected = id; ui.page = 'speaker'; ask(id); },
+  node(id) { ui.selected = id; ui.wholeRoom = false; ui.page = 'speaker'; ask(id); },
+  // A room of several speakers opens all of them.
+  room(id) {
+    ui.selected = id; ui.wholeRoom = true; ui.page = 'speaker';
+    NODES.filter(n => n.id === id || n.bondedTo === id).forEach(n => ask(n.id));
+  },
+  search() {
+    ui.page = 'rooms';
+    ui.searching = true;
+    setTimeout(() => { ui.searching = false; render(); }, 1400);
+  },
   inspect(id) {
     if (!ui.inspecting.delete(id)) { ui.inspecting.add(id); ask(id); }
   },
@@ -668,6 +695,13 @@ popover.addEventListener('input', event => {
 });
 
 render();
+
+// The page's own "Change theme" button opens the app's Settings page.
+document.getElementById('change-theme').addEventListener('click', () => {
+  actions.page('settings');
+  render();
+  popover.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 
 // Albums come from russ.fm: albums.json is a small sample of its collection,
 // refreshed by the deploy workflow. Without it, the line-in record plays on.

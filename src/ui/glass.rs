@@ -47,15 +47,22 @@ impl Glass {
     }
 
     pub fn from_palette(palette: Palette, backdrop: Backdrop) -> Self {
+        // X11 and many Wayland compositors do not blur what is behind a
+        // window.
+        Self::resolve(palette, backdrop, !cfg!(target_os = "linux"))
+    }
+
+    /// The colours for a palette and backdrop, given whether the desktop
+    /// behind the popover is blurred.
+    pub fn resolve(palette: Palette, backdrop: Backdrop, blurred: bool) -> Self {
         // How much of the popover is the theme's colour rather than the
         // desktop's. A uniform wallpaper blurred behind a heavy tint is hard
         // to tell from a solid colour, so "clear" lets a good deal through.
         let (tint_opacity, panel_opacity) = match backdrop {
             Backdrop::Solid => (1.0, 0.6),
-            // Without a compositor that blurs what is behind the window, the
-            // tint is all that separates the text from the desktop. X11 and
-            // many Wayland compositors do not blur.
-            _ if cfg!(target_os = "linux") => (0.94, 0.6),
+            // Without a blur, the tint is all that separates the text from
+            // the desktop.
+            _ if !blurred => (0.94, 0.6),
             Backdrop::Frosted if palette.dark => (0.72, 0.55),
             Backdrop::Frosted => (0.64, 0.6),
             Backdrop::Clear if palette.dark => (0.48, 0.42),

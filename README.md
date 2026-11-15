@@ -27,6 +27,7 @@ no account or cloud API is involved.
 | Click outside the popover, or press <kbd>Esc</kbd> | Hide the popover |
 | Link button on a room | Choose which rooms play together with it |
 | An idle room's name | Open its full controls (skip, mute) |
+| Refresh button in the popover header | Search the network for speakers again |
 | Playlist button in the popover header | Media: favourites, playlists and line-in sources |
 | Wi-Fi button in the popover header | Network: every speaker and how it is connected |
 | Gear button in the popover header | Settings: theme, background, quit |
