@@ -1,0 +1,516 @@
+//! The Sonos worker.
+//!
+//! `sonos-sdk` is synchronous: discovery and every command block on the
+//! network. All of it therefore runs on one dedicated thread, which the UI
+//! talks to over channels. The UI sends [`Command`]s and receives [`Update`]s;
+//! it never blocks on a speaker.
+
+use std::any::Any;
+use std::collections::BTreeSet;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, anyhow};
+use sonos_sdk::{Group, PlaybackState, SonosSystem, SpeakerId};
+
+use crate::model::{self, NowPlaying, Room, RoomId, Transport};
+
+/// How long to wait before looking for speakers again after finding none.
+const RETRY_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Something the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Re-read every value from the speakers instead of trusting the cache.
+    Refresh,
+    /// Drop the current session and search the network again.
+    Rediscover,
+    TogglePlayback(RoomId),
+    Next(RoomId),
+    Previous(RoomId),
+    SetVolume(RoomId, u8),
+    SetMuted(RoomId, bool),
+}
+
+/// Something the UI should show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+    Searching,
+    Rooms(Vec<Room>),
+    Unavailable(String),
+    CommandFailed(String),
+}
+
+/// What wakes the worker: a user command, or a speaker reporting a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Message {
+    Command(Command),
+    SpeakerChanged,
+}
+
+/// Handle used by the UI to send commands to the worker.
+#[derive(Clone)]
+pub struct SonosHandle {
+    inbox: mpsc::Sender<Message>,
+}
+
+impl SonosHandle {
+    pub fn send(&self, command: Command) {
+        // The worker only stops when the process is exiting, so a failed send
+        // has nobody left to report to.
+        let _ = self.inbox.send(Message::Command(command));
+    }
+}
+
+/// Records the commands a [`SonosHandle`] was asked to send, for UI tests.
+#[cfg(any(test, feature = "test-support"))]
+pub struct CommandLog {
+    inbox: mpsc::Receiver<Message>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl CommandLog {
+    /// A handle with no worker behind it, and the log of what it is sent.
+    pub fn handle() -> (SonosHandle, Self) {
+        let (inbox_tx, inbox) = mpsc::channel();
+        (SonosHandle { inbox: inbox_tx }, Self { inbox })
+    }
+
+    /// The commands sent since the last call.
+    pub fn take(&self) -> Vec<Command> {
+        self.inbox
+            .try_iter()
+            .filter_map(|message| match message {
+                Message::Command(command) => Some(command),
+                Message::SpeakerChanged => None,
+            })
+            .collect()
+    }
+}
+
+/// Starts the worker thread and returns the handle plus its update stream.
+pub fn spawn() -> Result<(SonosHandle, async_channel::Receiver<Update>)> {
+    let (inbox_tx, inbox_rx) = mpsc::channel();
+    let (updates_tx, updates_rx) = async_channel::unbounded();
+
+    let worker_inbox = inbox_tx.clone();
+    thread::Builder::new()
+        .name("sonos-worker".into())
+        .spawn(move || run(worker_inbox, inbox_rx, updates_tx))
+        .context("failed to start the Sonos worker thread")?;
+
+    Ok((SonosHandle { inbox: inbox_tx }, updates_rx))
+}
+
+/// Why a session ended.
+enum SessionEnd {
+    Rediscover,
+    /// The UI is gone; stop the thread.
+    Shutdown,
+}
+
+fn run(
+    inbox_tx: mpsc::Sender<Message>,
+    inbox: mpsc::Receiver<Message>,
+    updates: async_channel::Sender<Update>,
+) {
+    loop {
+        if updates.send_blocking(Update::Searching).is_err() {
+            return;
+        }
+
+        match Session::connect(&inbox_tx) {
+            Ok(mut session) => match session.serve(&inbox, &updates) {
+                SessionEnd::Rediscover => continue,
+                SessionEnd::Shutdown => return,
+            },
+            Err(error) => {
+                tracing::warn!("Sonos discovery failed: {error:#}");
+                let message = "No Sonos speakers found on this network.".to_owned();
+                if updates.send_blocking(Update::Unavailable(message)).is_err() {
+                    return;
+                }
+                if !wait_for_retry(&inbox) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Blocks until the user asks to search again or the retry interval passes.
+/// Returns `false` when the UI has gone away.
+fn wait_for_retry(inbox: &mpsc::Receiver<Message>) -> bool {
+    loop {
+        match inbox.recv_timeout(RETRY_INTERVAL) {
+            Ok(Message::Command(Command::Rediscover | Command::Refresh)) => return true,
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Timeout) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+/// A connection to one discovered Sonos household.
+struct Session {
+    system: SonosSystem,
+    /// UPnP subscriptions, kept alive for as long as they are held here.
+    watches: Vec<Box<dyn Any>>,
+    /// The topology the current subscriptions were made for.
+    watched: BTreeSet<String>,
+}
+
+impl Session {
+    fn connect(inbox: &mpsc::Sender<Message>) -> Result<Self> {
+        let system = SonosSystem::new().context("discovery failed")?;
+
+        // The iterator only sees changes made after it was created, so take it
+        // before subscribing. It ends when the system is dropped, which is
+        // what stops this thread at the end of the session.
+        let changes = system.iter();
+        let inbox = inbox.clone();
+        thread::Builder::new()
+            .name("sonos-events".into())
+            .spawn(move || {
+                for _ in changes {
+                    if inbox.send(Message::SpeakerChanged).is_err() {
+                        break;
+                    }
+                }
+            })
+            .context("failed to start the Sonos event thread")?;
+
+        Ok(Self {
+            system,
+            watches: Vec::new(),
+            watched: BTreeSet::new(),
+        })
+    }
+
+    fn serve(
+        &mut self,
+        inbox: &mpsc::Receiver<Message>,
+        updates: &async_channel::Sender<Update>,
+    ) -> SessionEnd {
+        let mut fresh = true;
+        loop {
+            let rooms = self.rooms(fresh);
+            tracing::debug!(?rooms, fresh, "publishing rooms");
+            if updates.send_blocking(Update::Rooms(rooms)).is_err() {
+                return SessionEnd::Shutdown;
+            }
+
+            let Ok(first) = inbox.recv() else {
+                return SessionEnd::Shutdown;
+            };
+            let batch = coalesce(std::iter::once(first).chain(inbox.try_iter()));
+
+            fresh = false;
+            for message in batch {
+                match message {
+                    Message::SpeakerChanged => {}
+                    Message::Command(Command::Rediscover) => return SessionEnd::Rediscover,
+                    Message::Command(Command::Refresh) => fresh = true,
+                    Message::Command(command) => {
+                        if let Err(error) = self.execute(&command) {
+                            tracing::warn!("{command:?} failed: {error:#}");
+                            let update = Update::CommandFailed(describe_failure(&command));
+                            if updates.send_blocking(update).is_err() {
+                                return SessionEnd::Shutdown;
+                            }
+                            // Show what the speaker really did, not what we hoped.
+                            fresh = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn execute(&self, command: &Command) -> Result<()> {
+        match command {
+            Command::Refresh | Command::Rediscover => {}
+            Command::TogglePlayback(room) => {
+                let coordinator = self.coordinator(room)?;
+                let playing = coordinator
+                    .playback_state
+                    .get()
+                    .is_some_and(|state| transport(&state).is_active());
+                if playing {
+                    coordinator.pause()?;
+                } else {
+                    coordinator.play()?;
+                }
+            }
+            Command::Next(room) => self.coordinator(room)?.next()?,
+            Command::Previous(room) => self.coordinator(room)?.previous()?,
+            Command::SetVolume(room, volume) => {
+                self.group(room)?
+                    .set_volume(u16::from((*volume).min(100)))?;
+            }
+            Command::SetMuted(room, muted) => self.group(room)?.set_mute(*muted)?,
+        }
+        Ok(())
+    }
+
+    fn group(&self, room: &RoomId) -> Result<Group> {
+        self.system
+            .group_for_speaker(&SpeakerId::new(room.0.clone()))
+            .ok_or_else(|| anyhow!("room {room} is no longer available"))
+    }
+
+    fn coordinator(&self, room: &RoomId) -> Result<sonos_sdk::Speaker> {
+        self.group(room)?
+            .coordinator()
+            .ok_or_else(|| anyhow!("room {room} has no coordinator"))
+    }
+
+    /// Builds the room list, subscribing to changes for any new topology.
+    ///
+    /// With `fresh` set, values are read from the speakers; otherwise the
+    /// cache (kept current by the subscriptions) is used and the network is
+    /// only touched for values that have never been seen.
+    fn rooms(&mut self, fresh: bool) -> Vec<Room> {
+        let groups = self.system.groups();
+        self.watch(&groups);
+
+        let mut rooms: Vec<Room> = groups
+            .iter()
+            .filter_map(|group| room_from_group(group, fresh))
+            .collect();
+        rooms.sort_by(|a, b| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        rooms
+    }
+
+    /// Subscribes to everything a room displays. Grouping changes replace the
+    /// group handles, so the subscriptions are rebuilt whenever the topology
+    /// differs from the one last subscribed to.
+    fn watch(&mut self, groups: &[Group]) {
+        let topology: BTreeSet<String> = groups
+            .iter()
+            .map(|group| format!("{}/{}", group.id, group.member_ids.len()))
+            .collect();
+        if topology == self.watched {
+            return;
+        }
+
+        let mut watches: Vec<Box<dyn Any>> = Vec::new();
+        let mut keep = |watch: Result<Box<dyn Any>, sonos_sdk::SdkError>| match watch {
+            Ok(handle) => watches.push(handle),
+            // Without a subscription the room still works; it just only
+            // updates on refresh.
+            Err(error) => tracing::debug!("could not subscribe to a property: {error}"),
+        };
+
+        for group in groups {
+            keep(group.volume.watch().map(|handle| Box::new(handle) as _));
+            keep(group.mute.watch().map(|handle| Box::new(handle) as _));
+            if let Some(coordinator) = group.coordinator() {
+                keep(
+                    coordinator
+                        .playback_state
+                        .watch()
+                        .map(|handle| Box::new(handle) as _),
+                );
+                keep(
+                    coordinator
+                        .current_track
+                        .watch()
+                        .map(|handle| Box::new(handle) as _),
+                );
+            }
+            for member in group.members() {
+                keep(
+                    member
+                        .group_membership
+                        .watch()
+                        .map(|handle| Box::new(handle) as _),
+                );
+            }
+        }
+
+        // Replacing the old handles after the new ones exist means properties
+        // present in both topologies never lose their subscription.
+        self.watches = watches;
+        self.watched = topology;
+    }
+}
+
+fn room_from_group(group: &Group, fresh: bool) -> Option<Room> {
+    let coordinator = group.coordinator()?;
+    if !model::plays_audio(&coordinator.model_name) {
+        return None;
+    }
+
+    let others = group
+        .members()
+        .into_iter()
+        .filter(|member| member.id != coordinator.id)
+        .map(|member| member.name);
+    let members = model::member_names(&coordinator.name, others);
+
+    let state = read(
+        fresh,
+        || coordinator.playback_state.get(),
+        || coordinator.playback_state.fetch(),
+    );
+    let track = read(
+        fresh,
+        || coordinator.current_track.get(),
+        || coordinator.current_track.fetch(),
+    );
+    let volume = read(fresh, || group.volume.get(), || group.volume.fetch());
+    let muted = read(fresh, || group.mute.get(), || group.mute.fetch());
+
+    Some(Room {
+        id: RoomId(coordinator.id.as_str().to_owned()),
+        members,
+        transport: state.as_ref().map(transport).unwrap_or_default(),
+        now_playing: track.and_then(|track| {
+            NowPlaying::from_metadata(
+                track.title.as_deref(),
+                track.artist.as_deref(),
+                track.album.as_deref(),
+                track.uri.as_deref(),
+            )
+        }),
+        volume: volume.map_or(0, |volume| volume.0.min(100) as u8),
+        muted: muted.is_some_and(|muted| muted.0),
+    })
+}
+
+/// Reads a property, preferring the network when `fresh` and the cache
+/// otherwise, and falling back to the other source if the first has nothing.
+fn read<T, E>(
+    fresh: bool,
+    cached: impl Fn() -> Option<T>,
+    fetch: impl Fn() -> Result<T, E>,
+) -> Option<T> {
+    if fresh {
+        fetch().ok().or_else(cached)
+    } else {
+        cached().or_else(|| fetch().ok())
+    }
+}
+
+fn transport(state: &PlaybackState) -> Transport {
+    match state {
+        PlaybackState::Playing => Transport::Playing,
+        PlaybackState::Paused => Transport::Paused,
+        PlaybackState::Stopped => Transport::Stopped,
+        PlaybackState::Transitioning => Transport::Transitioning,
+    }
+}
+
+fn describe_failure(command: &Command) -> String {
+    let action = match command {
+        Command::Refresh | Command::Rediscover => "refresh",
+        Command::TogglePlayback(_) => "change playback",
+        Command::Next(_) => "skip forward",
+        Command::Previous(_) => "skip back",
+        Command::SetVolume(..) => "change the volume",
+        Command::SetMuted(..) => "change mute",
+    };
+    format!("Couldn't {action}. The speaker may be offline or have nothing queued.")
+}
+
+/// Collapses a burst of queued messages into the work actually worth doing.
+///
+/// Dragging a volume slider queues a command per step; only the final value
+/// for each room matters, and sending the rest would make the speaker lag
+/// behind the pointer. Change notifications and refreshes are idempotent, so
+/// one of each is enough. Everything else keeps its order.
+fn coalesce(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
+    let mut batch: Vec<Message> = Vec::new();
+    for message in messages {
+        let duplicate = batch.iter().position(|queued| match (queued, &message) {
+            (
+                Message::Command(Command::SetVolume(queued, _)),
+                Message::Command(Command::SetVolume(new, _)),
+            ) => queued == new,
+            (
+                Message::SpeakerChanged | Message::Command(Command::Refresh),
+                Message::SpeakerChanged | Message::Command(Command::Refresh),
+            ) => queued == &message,
+            _ => false,
+        });
+        if let Some(index) = duplicate {
+            batch.remove(index);
+        }
+        batch.push(message);
+    }
+    batch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room(id: &str) -> RoomId {
+        RoomId(id.to_owned())
+    }
+
+    fn command(command: Command) -> Message {
+        Message::Command(command)
+    }
+
+    #[test]
+    fn only_the_last_volume_per_room_survives() {
+        let batch = coalesce([
+            command(Command::SetVolume(room("a"), 10)),
+            command(Command::SetVolume(room("b"), 40)),
+            command(Command::SetVolume(room("a"), 11)),
+            command(Command::SetVolume(room("a"), 12)),
+        ]);
+        assert_eq!(
+            batch,
+            vec![
+                command(Command::SetVolume(room("b"), 40)),
+                command(Command::SetVolume(room("a"), 12)),
+            ]
+        );
+    }
+
+    #[test]
+    fn repeated_notifications_and_refreshes_collapse() {
+        let batch = coalesce([
+            Message::SpeakerChanged,
+            command(Command::Refresh),
+            Message::SpeakerChanged,
+            command(Command::Refresh),
+        ]);
+        assert_eq!(
+            batch,
+            vec![Message::SpeakerChanged, command(Command::Refresh)]
+        );
+    }
+
+    #[test]
+    fn discrete_commands_are_never_dropped() {
+        let skips = [
+            command(Command::Next(room("a"))),
+            command(Command::Next(room("a"))),
+            command(Command::TogglePlayback(room("a"))),
+            command(Command::TogglePlayback(room("a"))),
+        ];
+        assert_eq!(coalesce(skips.clone()), skips);
+    }
+
+    #[test]
+    fn read_prefers_the_requested_source_and_falls_back() {
+        let ok = || Ok::<_, ()>(2);
+        let err = || Err::<i32, ()>(());
+
+        assert_eq!(read(true, || Some(1), ok), Some(2));
+        assert_eq!(read(false, || Some(1), ok), Some(1));
+        assert_eq!(read(true, || Some(1), err), Some(1));
+        assert_eq!(read(false, || None, ok), Some(2));
+        assert_eq!(read(false, || None, err), None);
+    }
+}

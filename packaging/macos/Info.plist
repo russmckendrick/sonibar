@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Sonibar</string>
+    <key>CFBundleDisplayName</key>
+    <string>Sonibar</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.sonibar.Sonibar</string>
+    <key>CFBundleExecutable</key>
+    <string>sonibar</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__VERSION__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- Menu bar only: no Dock icon, no app switcher entry, from the first frame. -->
+    <key>LSUIElement</key>
+    <true/>
+    <!-- Shown by macOS the first time the app looks for speakers. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Sonibar finds and controls the Sonos speakers on your network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_sonos._tcp</string>
+    </array>
+</dict>
+</plist>

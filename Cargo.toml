@@ -1,0 +1,78 @@
+[package]
+name = "sonibar"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "A menu bar app for controlling Sonos speakers on macOS, Windows and Linux."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1.0.104"
+async-channel = "2.5.0"
+gpui-kit = "0.9.1"
+sonos-sdk = "0.9.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# macOS and Windows have a native status-item API that `tray-icon` wraps. On
+# Linux it would pull in GTK and need a GTK main loop, which GPUI does not run,
+# so Linux talks to the StatusNotifierItem D-Bus protocol directly instead.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = "0.26.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", features = ["blocking"] }
+
+# Used to read the status item's on-screen frame so the popover opens under it.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSScreen",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSGeometry"] }
+
+# Used to convert the tray icon's physical-pixel rectangle into GPUI's
+# per-monitor logical coordinates.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+] }
+
+[features]
+# Exposes fixtures for rendering the UI without speakers. Used by the
+# `snapshots` test target; not part of a normal build.
+test-support = ["gpui-kit/test-support"]
+
+# Renders the popover offscreen to PNG files. GPUI's renderer must run on the
+# main thread, which the default test harness keeps for itself.
+[[test]]
+name = "snapshots"
+harness = false
+required-features = ["test-support"]
+
+[dev-dependencies]
+# `#[gpui_kit::test]`, headless windows and simulated input for UI tests.
+gpui-kit = { version = "0.9.1", features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
