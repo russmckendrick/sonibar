@@ -374,6 +374,11 @@ fn sample_library() -> Library {
             item("Morning Radio", "TuneIn", false),
             item("Dinner Jazz", "Apple Music", true),
             item("An Album With A Fairly Long Name", "Spotify", true),
+            // A line-in saved as a favourite, as the Sonos app allows.
+            MediaItem {
+                uri: "x-rincon-stream:G".to_owned(),
+                ..item("Turntable", "Line-In", false)
+            },
         ],
         playlists: vec![item("Saturday", "Sonos playlist", true)],
     }

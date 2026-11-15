@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::glass::{self, Glass};
-use super::{Page, PopoverView};
+use super::{Page, PopoverView, record};
 use crate::assets::AppIcon;
 use crate::media::{self, MediaItem};
 use crate::model::{Room, SpeakerId};
@@ -79,17 +79,40 @@ impl PopoverView {
             .collect();
 
         let mut section = |name: &'static str, slug: &'static str, items: &[MediaItem]| {
+            let last = items.len().saturating_sub(1);
             let rows: Vec<AnyElement> = items
                 .iter()
                 .enumerate()
-                .map(|(index, item)| self.render_media_row(slug, index, item, &target, glass, cx))
+                .map(|(index, item)| {
+                    self.render_media_row(slug, index, index == last, item, &target, glass, cx)
+                })
                 .collect();
             // An empty section is left out altogether.
             (!rows.is_empty()).then(|| {
                 v_flex()
                     .gap_1()
-                    .child(glass::section_label(glass, name).pt_2())
-                    .children(rows)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .pt_2()
+                            .child(glass::section_label(glass, name))
+                            .child(
+                                div()
+                                    .px_1()
+                                    .text_size(px(11.0))
+                                    .text_color(glass.text_faint)
+                                    .child(rows.len().to_string()),
+                            ),
+                    )
+                    // One card per section, its rows divided by hairlines.
+                    .child(
+                        glass::panel(glass)
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .children(rows),
+                    )
             })
         };
         let favourites = library
@@ -102,7 +125,14 @@ impl PopoverView {
         let nothing_saved = library.is_some() && favourites.is_none() && playlists.is_none();
 
         page.child(glass::section_label(glass, "Play in"))
-            .child(h_flex().flex_wrap().gap_1p5().children(chips))
+            .child(
+                glass::panel(glass)
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .p_2()
+                    .children(chips),
+            )
             .when(library.is_none(), |page| {
                 page.child(
                     h_flex()
@@ -131,34 +161,46 @@ impl PopoverView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_media_row(
         &self,
         section: &'static str,
         index: usize,
+        last: bool,
         item: &MediaItem,
         target: &SpeakerId,
         glass: &Glass,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const ART: f32 = 36.0;
+        const ART: f32 = 40.0;
         let (hover, active) = (glass.control, glass.control_hover);
         let command = Command::PlayMedia {
             room: target.clone(),
             item: item.clone(),
         };
         let image = self.household.read(cx).image(item.art_url.as_deref());
-        let line_in = section == "line-in";
+        // A line-in is a record, wherever it is listed: in its own section,
+        // or saved as a favourite.
+        let line_in = item.uri.starts_with("x-rincon-stream:");
+        let kind = if line_in {
+            "Line-in"
+        } else if item.collection {
+            "Album or playlist"
+        } else {
+            "Stream"
+        };
 
         h_flex()
             .id(SharedString::from(format!("media-{section}-{index}")))
             .role(Role::Button)
-            .aria_label(format!("Play {}", item.title))
+            .aria_label(format!("Play {} ({kind})", item.title))
             .test_support()
             .items_center()
             .gap_3()
-            .h(px(48.0))
-            .px_2()
-            .rounded(px(12.0))
+            .h(px(56.0))
+            .pl_2()
+            .pr_3()
+            .when(!last, |row| row.border_b_1().border_color(glass.divider))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(active))
@@ -171,32 +213,27 @@ impl PopoverView {
                 Some(image) => img(image)
                     .flex_none()
                     .size(px(ART))
-                    .rounded(px(8.0))
+                    .rounded(px(9.0))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
+                None if line_in => record(ART, false, glass).into_any_element(),
                 None => div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
                     .size(px(ART))
-                    .rounded(px(8.0))
-                    .bg(glass.control)
-                    .text_color(glass.text_dim)
-                    .child(
-                        Icon::new(if line_in {
-                            AppIcon::RecordLabel
-                        } else {
-                            AppIcon::Music
-                        })
-                        .with_size(px(18.0)),
-                    )
+                    .rounded(px(9.0))
+                    .bg(glass.accent.opacity(0.16))
+                    .text_color(glass.accent)
+                    .child(Icon::new(AppIcon::Music).with_size(px(18.0)))
                     .into_any_element(),
             })
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(1.0))
                     .child(
                         div()
                             .truncate()
@@ -216,9 +253,17 @@ impl PopoverView {
                     }),
             )
             .child(
-                Icon::new(AppIcon::Play)
-                    .with_size(px(12.0))
-                    .text_color(glass.text_faint),
+                // A play button to aim for, though the whole row plays.
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .rounded_full()
+                    .bg(glass.control)
+                    .text_color(glass.text)
+                    .child(Icon::new(AppIcon::Play).with_size(px(11.0))),
             )
             .into_any_element()
     }
