@@ -6,18 +6,23 @@
 //! it never blocks on a speaker.
 
 use std::any::Any;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
-use sonos_sdk::{Group, PlaybackState, SonosSystem, SpeakerId};
+use sonos_sdk::{Group, PlaybackState, SonosSystem, SpeakerId as SdkSpeakerId};
 
-use crate::model::{self, NowPlaying, Room, RoomId, Transport};
+use crate::http;
+use crate::model::{self, Member, NowPlaying, Room, SpeakerId, Transport};
 
 /// How long to wait before looking for speakers again after finding none.
 const RETRY_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long speakers take to agree on a new grouping. Reading the topology
+/// sooner returns the old one.
+const REGROUP_SETTLE: Duration = Duration::from_millis(800);
 
 /// Something the user asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,11 +31,18 @@ pub enum Command {
     Refresh,
     /// Drop the current session and search the network again.
     Rediscover,
-    TogglePlayback(RoomId),
-    Next(RoomId),
-    Previous(RoomId),
-    SetVolume(RoomId, u8),
-    SetMuted(RoomId, bool),
+    TogglePlayback(SpeakerId),
+    Next(SpeakerId),
+    Previous(SpeakerId),
+    SetVolume(SpeakerId, u8),
+    SetMuted(SpeakerId, bool),
+    /// Adds a speaker to a room, so it plays in sync with it.
+    Join {
+        speaker: SpeakerId,
+        room: SpeakerId,
+    },
+    /// Takes a speaker out of whatever group it is in.
+    Leave(SpeakerId),
 }
 
 /// Something the UI should show.
@@ -159,6 +171,10 @@ struct Session {
     watches: Vec<Box<dyn Any>>,
     /// The topology the current subscriptions were made for.
     watched: BTreeSet<String>,
+    /// Speakers bonded into another speaker's room, which are not rooms
+    /// themselves. Bonding changes rarely, so this is read when the session
+    /// starts and whenever the topology changes.
+    hidden: HashSet<SpeakerId>,
 }
 
 impl Session {
@@ -185,6 +201,7 @@ impl Session {
             system,
             watches: Vec::new(),
             watched: BTreeSet::new(),
+            hidden: HashSet::new(),
         })
     }
 
@@ -213,7 +230,13 @@ impl Session {
                     Message::Command(Command::Rediscover) => return SessionEnd::Rediscover,
                     Message::Command(Command::Refresh) => fresh = true,
                     Message::Command(command) => {
-                        if let Err(error) = self.execute(&command) {
+                        let regroups = matches!(command, Command::Join { .. } | Command::Leave(_));
+                        let result = self.execute(&command);
+                        if regroups {
+                            thread::sleep(REGROUP_SETTLE);
+                            fresh = true;
+                        }
+                        if let Err(error) = result {
                             tracing::warn!("{command:?} failed: {error:#}");
                             let update = Update::CommandFailed(describe_failure(&command));
                             if updates.send_blocking(update).is_err() {
@@ -250,17 +273,32 @@ impl Session {
                     .set_volume(u16::from((*volume).min(100)))?;
             }
             Command::SetMuted(room, muted) => self.group(room)?.set_mute(*muted)?,
+            Command::Join { speaker, room } => {
+                let group = self.group(room)?;
+                if !group.member_ids.contains(&sdk_id(speaker)) {
+                    self.speaker(speaker)?.join_group(&group)?;
+                }
+            }
+            Command::Leave(speaker) => {
+                self.speaker(speaker)?.leave_group()?;
+            }
         }
         Ok(())
     }
 
-    fn group(&self, room: &RoomId) -> Result<Group> {
+    fn group(&self, room: &SpeakerId) -> Result<Group> {
         self.system
-            .group_for_speaker(&SpeakerId::new(room.0.clone()))
+            .group_for_speaker(&sdk_id(room))
             .ok_or_else(|| anyhow!("room {room} is no longer available"))
     }
 
-    fn coordinator(&self, room: &RoomId) -> Result<sonos_sdk::Speaker> {
+    fn speaker(&self, speaker: &SpeakerId) -> Result<sonos_sdk::Speaker> {
+        self.system
+            .speaker_by_id(&sdk_id(speaker))
+            .ok_or_else(|| anyhow!("speaker {speaker} is no longer available"))
+    }
+
+    fn coordinator(&self, room: &SpeakerId) -> Result<sonos_sdk::Speaker> {
         self.group(room)?
             .coordinator()
             .ok_or_else(|| anyhow!("room {room} has no coordinator"))
@@ -277,14 +315,9 @@ impl Session {
 
         let mut rooms: Vec<Room> = groups
             .iter()
-            .filter_map(|group| room_from_group(group, fresh))
+            .filter_map(|group| room_from_group(group, &self.hidden, fresh))
             .collect();
-        rooms.sort_by(|a, b| {
-            a.display_name()
-                .to_lowercase()
-                .cmp(&b.display_name().to_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        model::sort_rooms(&mut rooms);
         rooms
     }
 
@@ -298,6 +331,15 @@ impl Session {
             .collect();
         if topology == self.watched {
             return;
+        }
+
+        if let Some(coordinator) = groups.iter().find_map(Group::coordinator) {
+            match http::zone_group_state(&coordinator.ip.to_string()) {
+                Ok(state) => self.hidden = model::hidden_speakers(&state).into_iter().collect(),
+                // Keep the previous answer: bonded speakers then show up as
+                // extra members at worst.
+                Err(error) => tracing::debug!("could not read bonded speakers: {error:#}"),
+            }
         }
 
         let mut watches: Vec<Box<dyn Any>> = Vec::new();
@@ -342,18 +384,25 @@ impl Session {
     }
 }
 
-fn room_from_group(group: &Group, fresh: bool) -> Option<Room> {
+fn sdk_id(speaker: &SpeakerId) -> SdkSpeakerId {
+    SdkSpeakerId::new(speaker.0.clone())
+}
+
+fn room_from_group(group: &Group, hidden: &HashSet<SpeakerId>, fresh: bool) -> Option<Room> {
     let coordinator = group.coordinator()?;
     if !model::plays_audio(&coordinator.model_name) {
         return None;
     }
 
+    let member =
+        |speaker: &sonos_sdk::Speaker| Member::new(speaker.id.as_str(), speaker.name.clone());
     let others = group
         .members()
         .into_iter()
-        .filter(|member| member.id != coordinator.id)
-        .map(|member| member.name);
-    let members = model::member_names(&coordinator.name, others);
+        .filter(|speaker| speaker.id != coordinator.id)
+        .map(|speaker| member(&speaker))
+        .filter(|member| !hidden.contains(&member.id));
+    let members = model::members(member(&coordinator), others);
 
     let state = read(
         fresh,
@@ -369,9 +418,12 @@ fn room_from_group(group: &Group, fresh: bool) -> Option<Room> {
     let muted = read(fresh, || group.mute.get(), || group.mute.fetch());
 
     Some(Room {
-        id: RoomId(coordinator.id.as_str().to_owned()),
+        id: SpeakerId(coordinator.id.as_str().to_owned()),
         members,
         transport: state.as_ref().map(transport).unwrap_or_default(),
+        art_url: track.as_ref().and_then(|track| {
+            model::art_url(&coordinator.ip.to_string(), track.album_art_uri.as_deref())
+        }),
         now_playing: track.and_then(|track| {
             NowPlaying::from_metadata(
                 track.title.as_deref(),
@@ -416,6 +468,8 @@ fn describe_failure(command: &Command) -> String {
         Command::Previous(_) => "skip back",
         Command::SetVolume(..) => "change the volume",
         Command::SetMuted(..) => "change mute",
+        Command::Join { .. } => "group those rooms",
+        Command::Leave(_) => "ungroup that room",
     };
     format!("Couldn't {action}. The speaker may be offline or have nothing queued.")
 }
@@ -452,8 +506,8 @@ fn coalesce(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
 mod tests {
     use super::*;
 
-    fn room(id: &str) -> RoomId {
-        RoomId(id.to_owned())
+    fn room(id: &str) -> SpeakerId {
+        SpeakerId(id.to_owned())
     }
 
     fn command(command: Command) -> Message {

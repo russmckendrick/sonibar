@@ -1,11 +1,17 @@
 //! Sonibar: Sonos controls in the menu bar / system tray.
+//!
+//! Sonibar is an unofficial, independent project. It is not affiliated with,
+//! endorsed by or sponsored by Sonos, Inc.
 
 pub mod assets;
 pub mod household;
+pub mod http;
 pub mod model;
 pub mod placement;
+pub mod settings;
 pub mod shell;
 pub mod sonos;
+pub mod theme;
 pub mod tray;
 pub mod ui;
 
@@ -28,6 +34,7 @@ pub fn run() {
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx| {
             gpui_kit::init(cx);
+            settings::Appearance::init(cx);
             // On macOS: no Dock icon and no app menu, just the status item.
             cx.set_activation_policy(ActivationPolicy::Accessory);
 

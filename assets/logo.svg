@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3A3E"/>
+      <stop offset="1" stop-color="#1C1C1E"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: an 824px rounded square centred in a 1024px canvas. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#body)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sheen)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <!-- The mark from assets/icons/sonibar.svg, scaled 26x about its centre. -->
+  <g transform="translate(200 213) scale(26)" fill="none" stroke="#F0764A" stroke-width="2" stroke-linecap="round">
+    <path d="M5 4.5h14"/>
+    <path d="M15.46 10a4 4 0 0 1-6.92 0"/>
+    <path d="M18.5 11.75a7.5 7.5 0 0 1-13 0"/>
+    <path d="M21.53 13.5a11 11 0 0 1-19.06 0"/>
+  </g>
+</svg>

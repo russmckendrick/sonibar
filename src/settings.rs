@@ -1,0 +1,192 @@
+//! What the user has chosen, and where it is kept between launches.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::{App, Global, WindowAppearance};
+use serde::{Deserialize, Serialize};
+
+use crate::theme::{Palette, ThemeId};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeId,
+    /// Draw the popover opaque instead of letting the desktop show through.
+    pub solid_background: bool,
+}
+
+impl Settings {
+    /// `~/Library/Application Support/sonibar/config.toml` on macOS,
+    /// `%APPDATA%\sonibar\config.toml` on Windows, and
+    /// `~/.config/sonibar/config.toml` on Linux.
+    pub fn path() -> Option<PathBuf> {
+        Some(dirs::config_dir()?.join("sonibar").join("config.toml"))
+    }
+
+    /// Reads the settings file. A missing file is not an error; an unreadable
+    /// or invalid one is reported and replaced by the defaults, so a bad edit
+    /// cannot stop the app from starting.
+    pub fn load(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
+                tracing::warn!("ignoring invalid settings in {}: {error}", path.display());
+                Self::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!("could not read {}: {error}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    /// Writes the settings file, by way of a temporary file so a crash
+    /// part-way through cannot leave a truncated one behind.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self).context("could not encode the settings")?;
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory)
+                .with_context(|| format!("could not create {}", directory.display()))?;
+        }
+        let temporary = path.with_extension("toml.tmp");
+        fs::write(&temporary, text)
+            .with_context(|| format!("could not write {}", temporary.display()))?;
+        fs::rename(&temporary, path)
+            .with_context(|| format!("could not replace {}", path.display()))
+    }
+}
+
+/// The settings in force, held as a GPUI global so any view can read them
+/// and be told when they change.
+pub struct Appearance {
+    settings: Settings,
+    /// Where changes are saved. `None` in tests, which must not touch the
+    /// user's real settings.
+    path: Option<PathBuf>,
+}
+
+impl Global for Appearance {}
+
+impl Appearance {
+    /// Loads the saved settings and makes them current.
+    pub fn init(cx: &mut App) {
+        let path = Settings::path();
+        let settings = path.as_deref().map(Settings::load).unwrap_or_default();
+        Self::install(settings, path, cx);
+    }
+
+    /// Makes the given settings current without reading or writing a file.
+    pub fn install(settings: Settings, path: Option<PathBuf>, cx: &mut App) {
+        cx.set_global(Self { settings, path });
+        Self::sync_components(cx);
+    }
+
+    pub fn settings(cx: &App) -> Settings {
+        cx.try_global::<Self>()
+            .map(|appearance| appearance.settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// The colours of the current theme.
+    pub fn palette(cx: &App) -> Palette {
+        Self::settings(cx).theme.palette(system_is_dark(cx))
+    }
+
+    /// Changes the settings, saves them, and redraws everything.
+    pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+        if !cx.has_global::<Self>() {
+            Self::install(Settings::default(), None, cx);
+        }
+        let appearance = cx.global_mut::<Self>();
+        change(&mut appearance.settings);
+        if let Some(path) = &appearance.path
+            && let Err(error) = appearance.settings.save(path)
+        {
+            // The choice still applies for this run; it just will not stick.
+            tracing::warn!("could not save settings: {error:#}");
+        }
+        Self::sync_components(cx);
+        cx.refresh_windows();
+    }
+
+    /// Keeps GPUI Kit's own components (tooltips, focus rings) on the same
+    /// side of light and dark as the chosen theme.
+    fn sync_components(cx: &mut App) {
+        let dark = Self::palette(cx).dark;
+        if cx.theme().is_dark() != dark {
+            let mode = if dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            Theme::change(mode, None, cx);
+        }
+    }
+}
+
+/// Whether the operating system is in dark mode.
+pub fn system_is_dark(cx: &App) -> bool {
+    matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch_file(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("sonibar-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        directory.join("nested").join("config.toml")
+    }
+
+    #[test]
+    fn settings_survive_a_save_and_load() {
+        let path = scratch_file("roundtrip");
+        let settings = Settings {
+            theme: ThemeId::TokyoNight,
+            solid_background: true,
+        };
+        settings.save(&path).expect("settings save");
+
+        assert_eq!(Settings::load(&path), settings);
+        assert!(!path.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn a_missing_file_gives_the_defaults() {
+        let path = scratch_file("missing");
+        assert_eq!(Settings::load(&path), Settings::default());
+        assert_eq!(Settings::default().theme, ThemeId::System);
+    }
+
+    #[test]
+    fn missing_keys_fall_back_individually() {
+        let settings: Settings = toml::from_str("theme = \"nord\"").expect("valid settings");
+        assert_eq!(
+            settings,
+            Settings {
+                theme: ThemeId::Nord,
+                solid_background: false,
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_theme_or_broken_file_gives_the_defaults() {
+        let path = scratch_file("invalid");
+        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+
+        fs::write(&path, "theme = \"no-such-theme\"").expect("a file");
+        assert_eq!(Settings::load(&path), Settings::default());
+
+        fs::write(&path, "this is not toml = = =").expect("a file");
+        assert_eq!(Settings::load(&path), Settings::default());
+    }
+}

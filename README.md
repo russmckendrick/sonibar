@@ -1,12 +1,22 @@
+<p align="center">
+  <img src="assets/logo.png" width="128" height="128" alt="Sonibar logo">
+</p>
+
 # Sonibar
 
-Sonos controls in your menu bar (macOS) or system tray (Windows, Linux). There
-is no main window and no Dock or taskbar entry: click the icon and a popover
-lists every room with play/pause, skip, volume and mute.
+Controls for your Sonos speakers in the menu bar (macOS) or system tray
+(Windows, Linux). There is no main window and no Dock or taskbar entry: click
+the icon and a glass popover lists every room with play/pause, skip, volume,
+mute and grouping, in a choice of colour themes.
 
 Written in Rust with [GPUI Kit](https://gpui-kit.com). Speakers are found and
 controlled over the local network with [`sonos-sdk`](https://crates.io/crates/sonos-sdk);
-no Sonos account or cloud API is involved.
+no account or cloud API is involved.
+
+> [!IMPORTANT]
+> **Sonibar is an unofficial, independent project. It is not affiliated with,
+> endorsed by, sponsored by, or in any way officially connected to Sonos, Inc.**
+> See [Disclaimer](#disclaimer).
 
 ## Using it
 
@@ -16,10 +26,39 @@ no Sonos account or cloud API is involved.
 | Right-click the icon | Menu with **Quit Sonibar** |
 | Click outside the popover, or press <kbd>Esc</kbd> | Hide the popover |
 | Refresh button in the popover header | Search the network for speakers again |
+| Link button on a room | Choose which rooms play together with it |
+| An idle room's name | Open its full controls (skip, mute) |
+| Gear button in the popover header | Settings: theme, background, quit |
 
-Each card is one room, or one group of rooms playing in sync. The volume slider
-and mute button act on the whole group. Speakers bonded into a single room (a
-stereo pair, a soundbar with surrounds) appear as that one room.
+Each entry is one room, or one group of rooms playing in sync. Whatever is
+playing is listed first as a full card with its artwork; idle rooms take a
+single row with a volume slider and a play button. The volume slider and mute
+button act on the whole group. Speakers bonded into a single room (a stereo pair, a
+soundbar with surrounds) appear as that one room.
+
+### Grouping rooms
+
+Click the link button on a room's card to open its group editor, which lists
+every other room. Tick a room to have it play in sync with this one; untick it
+to send it back to playing on its own. Speakers take a second or so to agree on
+a new grouping, and the room shows a spinner until they have.
+
+### Themes
+
+Settings offers a neutral **System** theme, which follows the operating
+system's light or dark mode, and eleven themes borrowed from code editors:
+Catppuccin (Latte, Mocha), Dracula, Gruvbox (Dark, Light), Nord, One Dark,
+Rosé Pine, Solarized (Dark, Light) and Tokyo Night. The popover stays
+translucent in every theme unless **Solid background** is switched on.
+
+Your choices are saved to `config.toml` in the platform's configuration
+directory (`~/Library/Application Support/sonibar/` on macOS,
+`%APPDATA%\sonibar\` on Windows, `~/.config/sonibar/` on Linux):
+
+```toml
+theme = "tokyo-night"
+solid_background = false
+```
 
 ## Building
 
@@ -56,13 +95,16 @@ GNOME needs the *AppIndicator and KStatusNotifierItem Support* extension.
 
 ## Platform notes
 
-- **macOS** — the popover opens directly under the menu bar icon.
+- **macOS** — the popover opens directly under the menu bar icon, over a blur
+  of whatever is behind it.
 - **Windows** — the popover opens above the tray icon, on whichever monitor the
   taskbar is on.
 - **Linux, X11** — the popover opens at the click position reported by the tray.
 - **Linux, Wayland** — applications are not told where the tray icon is and
   cannot position their own windows, so the compositor decides where the
   popover appears.
+- **Linux generally** — many compositors do not blur behind windows, so the
+  popover is drawn nearly opaque there to stay readable.
 
 ## How it works
 
@@ -79,9 +121,13 @@ tray icon ──click──▶ Shell ──opens──▶ PopoverView ──obse
 | `tray/` | The tray icon: `tray-icon` on macOS/Windows, `ksni` on Linux. The icon itself is drawn in code. |
 | `shell.rs` | Opens and closes the popover window in response to tray events. |
 | `placement.rs` | Decides where the popover goes on screen. |
-| `ui.rs` | The popover's view. |
+| `ui/` | The popover's views (rooms, settings), and the glass styling they are built from. |
+| `theme.rs` | The colour themes: six colours each, from which everything else is derived. |
+| `settings.rs` | The user's choices and the file they are saved in. |
+| `assets.rs` | The embedded icons. |
 | `household.rs` | UI-side state, updated optimistically and corrected by the worker. |
 | `sonos.rs` | A worker thread owning all blocking network calls to the speakers. |
+| `http.rs` | Plain HTTP for album artwork and the raw group topology. |
 | `model.rs` | Plain data shared by the above. |
 | `lib.rs` / `main.rs` | Application start-up; the binary is a thin wrapper so tests can use the library. |
 
@@ -100,12 +146,56 @@ SONIBAR_SHOW=1 cargo run       # open the popover on launch
 RUST_LOG=sonibar=debug cargo run
 ```
 
-To review the UI without clicking through it, render every popover state to
-PNG files in light and dark themes:
+To review the UI without clicking through it, render the popover in every
+theme, and its other pages, to PNG files:
 
 ```bash
 SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots
 ```
+
+The logo lives in `assets/logo.svg` (app icon) and `assets/icons/sonibar.svg`
+(the single-colour mark used in the popover; the tray icon draws the same shape
+in code). After changing the logo, regenerate the raster icons on macOS with:
+
+```bash
+./scripts/make-icons.sh
+```
+
+## Credits
+
+Icons are from [Phosphor](https://phosphoricons.com) (MIT; see
+`assets/icons/LICENSE-PHOSPHOR`). The Sonibar mark is this project's own.
+
+The named themes use the colour palettes published by their authors:
+[Catppuccin](https://github.com/catppuccin/catppuccin),
+[Dracula](https://draculatheme.com),
+[Gruvbox](https://github.com/morhetz/gruvbox),
+[Nord](https://www.nordtheme.com),
+[One Dark](https://github.com/atom/one-dark-syntax),
+[Rosé Pine](https://rosepinetheme.com),
+[Solarized](https://ethanschoonover.com/solarized/) and
+[Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme). Solarized
+Light uses a darker text colour than the original so that it stays readable on
+translucent panels.
+
+## Disclaimer
+
+Sonibar is an unofficial, independent, open-source project. It is **not
+affiliated with, endorsed by, sponsored by, or in any way officially connected
+to Sonos, Inc.** or any of its subsidiaries or affiliates.
+
+"Sonos" and the names of Sonos products are trademarks or registered trademarks
+of Sonos, Inc. They are used here only to say what this software works with.
+The Sonibar name and logo are this project's own and are not Sonos marks.
+
+Sonibar talks to speakers on your own network using the local UPnP control
+interface they expose. That interface is not a documented, supported API: a
+speaker firmware update could change or remove it, and stop Sonibar working,
+at any time. Sonibar does not use Sonos's cloud services and does not collect
+or send any data off your network.
+
+The software is provided "as is", without warranty of any kind. You use it at
+your own risk.
 
 ## Licence
 

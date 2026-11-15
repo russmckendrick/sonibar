@@ -10,6 +10,10 @@
     <string>app.sonibar.Sonibar</string>
     <key>CFBundleExecutable</key>
     <string>sonibar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Sonibar is an independent project. It is not affiliated with, endorsed by or sponsored by Sonos, Inc.</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

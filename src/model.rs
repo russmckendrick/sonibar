@@ -3,14 +3,15 @@
 
 use std::fmt;
 
-/// Identifies a room by the ID of the speaker coordinating it.
+/// A Sonos speaker's unique ID (its `RINCON_…` identifier).
 ///
-/// Sonos group IDs change every time speakers are grouped or ungrouped, while
-/// the coordinator's ID is stable, so it makes the better key for UI state.
+/// Rooms are identified by the ID of the speaker coordinating them. Sonos
+/// group IDs change every time speakers are grouped or ungrouped, while the
+/// coordinator's ID is stable, so it makes the better key for UI state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RoomId(pub String);
+pub struct SpeakerId(pub String);
 
-impl fmt::Display for RoomId {
+impl fmt::Display for SpeakerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -77,14 +78,33 @@ impl NowPlaying {
     }
 }
 
+/// A speaker as the listener knows it: one named room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub id: SpeakerId,
+    pub name: String,
+}
+
+impl Member {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: SpeakerId(id.into()),
+            name: name.into(),
+        }
+    }
+}
+
 /// One independently controllable zone: a single speaker or a group of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Room {
-    pub id: RoomId,
+    /// The coordinator's ID.
+    pub id: SpeakerId,
     /// Coordinator first, then the other members in name order.
-    pub members: Vec<String>,
+    pub members: Vec<Member>,
     pub transport: Transport,
     pub now_playing: Option<NowPlaying>,
+    /// Where to download the current track's artwork from.
+    pub art_url: Option<String>,
     /// Group volume, 0–100.
     pub volume: u8,
     pub muted: bool,
@@ -95,46 +115,107 @@ impl Room {
     pub fn display_name(&self) -> String {
         match self.members.as_slice() {
             [] => "Unknown room".to_owned(),
-            [only] => only.clone(),
-            [first, rest @ ..] => format!("{first} + {}", rest.len()),
+            [only] => only.name.clone(),
+            [first, rest @ ..] => format!("{} + {}", first.name, rest.len()),
         }
     }
 
     /// The other speakers playing in sync with this room, if any.
     pub fn grouped_with(&self) -> Option<String> {
         match self.members.as_slice() {
-            [_, rest @ ..] if !rest.is_empty() => Some(rest.join(", ")),
+            [_, rest @ ..] if !rest.is_empty() => Some(
+                rest.iter()
+                    .map(|member| member.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
             _ => None,
         }
     }
+
+    pub fn is_grouped(&self) -> bool {
+        self.members.len() > 1
+    }
+
+    pub fn contains(&self, speaker: &SpeakerId) -> bool {
+        self.members.iter().any(|member| &member.id == speaker)
+    }
 }
 
-/// Turns a coordinator and the rest of its group into the names to display.
+/// Puts rooms in display order: whatever is playing first, then by name.
+pub fn sort_rooms(rooms: &mut [Room]) {
+    rooms.sort_by_cached_key(|room| {
+        (
+            !room.transport.is_active(),
+            room.display_name().to_lowercase(),
+            room.id.clone(),
+        )
+    });
+}
+
+/// Resolves a track's artwork location against the speaker serving it.
 ///
-/// Speakers bonded into one room (a stereo pair, or a soundbar with its
-/// surrounds and sub) all report that room's name, and `sonos-sdk` tells them
-/// apart by appending the speaker's UUID. To the listener that is one room, so
-/// the suffix is dropped and repeats are removed. The coordinator stays first
-/// and the others follow in name order.
-pub fn member_names(coordinator: &str, others: impl IntoIterator<Item = String>) -> Vec<String> {
-    fn room_name(name: &str) -> &str {
-        name.split_once(" (uuid:")
-            .map_or(name, |(room, _)| room)
-            .trim()
+/// Speakers usually report a path on themselves (`/getaa?…`); streaming
+/// services sometimes give a complete URL instead.
+pub fn art_url(speaker_ip: &str, album_art_uri: Option<&str>) -> Option<String> {
+    let uri = album_art_uri.map(str::trim).filter(|uri| !uri.is_empty())?;
+    if uri.starts_with("http://") || uri.starts_with("https://") {
+        Some(uri.to_owned())
+    } else if uri.starts_with('/') {
+        Some(format!("http://{speaker_ip}:1400{uri}"))
+    } else {
+        None
+    }
+}
+
+/// Finds the speakers a household hides from its room list, given the
+/// response to a `GetZoneGroupState` request.
+///
+/// The second speaker of a stereo pair, and the surrounds and sub bonded to a
+/// soundbar, are part of another speaker's room. Sonos marks them
+/// `Invisible="1"` in the topology. They must not be offered for grouping:
+/// they follow the speaker they are bonded to.
+pub fn hidden_speakers(zone_group_state: &str) -> Vec<SpeakerId> {
+    // The topology is an XML document escaped inside the SOAP response.
+    let xml = zone_group_state
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&");
+
+    fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        let end = tag[start..].find('"')?;
+        Some(&tag[start..start + end])
     }
 
-    let mut names = vec![room_name(coordinator).to_owned()];
-    let mut others: Vec<String> = others
-        .into_iter()
-        .map(|name| room_name(&name).to_owned())
-        .collect();
-    others.sort_by_key(|name| name.to_lowercase());
-    for name in others {
-        if !names.contains(&name) {
-            names.push(name);
+    xml.split('<')
+        .filter(|tag| tag.starts_with("ZoneGroupMember ") || tag.starts_with("Satellite "))
+        .filter(|tag| attribute(tag, "Invisible") == Some("1"))
+        .filter_map(|tag| attribute(tag, "UUID"))
+        .map(|uuid| SpeakerId(uuid.to_owned()))
+        .collect()
+}
+
+/// Orders a room's members for display: the coordinator, then the rest by name.
+///
+/// `sonos-sdk` tells speakers that share a name apart by appending the
+/// speaker's UUID; that suffix is not part of the room's name, so it is
+/// dropped.
+pub fn members(coordinator: Member, others: impl IntoIterator<Item = Member>) -> Vec<Member> {
+    fn tidy(mut member: Member) -> Member {
+        if let Some((room, _)) = member.name.split_once(" (uuid:") {
+            member.name = room.trim().to_owned();
         }
+        member
     }
-    names
+
+    let mut others: Vec<Member> = others.into_iter().map(tidy).collect();
+    others.sort_by_key(|member| member.name.to_lowercase());
+
+    let mut members = vec![tidy(coordinator)];
+    members.extend(others);
+    members
 }
 
 /// Whether a Sonos product is a speaker, as opposed to network equipment.
@@ -163,10 +244,15 @@ mod tests {
 
     fn room(members: &[&str]) -> Room {
         Room {
-            id: RoomId("RINCON_1".into()),
-            members: members.iter().map(|name| name.to_string()).collect(),
+            id: SpeakerId("RINCON_0".into()),
+            members: members
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Member::new(format!("RINCON_{index}"), *name))
+                .collect(),
             transport: Transport::Stopped,
             now_playing: None,
+            art_url: None,
             volume: 20,
             muted: false,
         }
@@ -234,28 +320,83 @@ mod tests {
     }
 
     #[test]
-    fn bonded_speakers_count_as_one_room() {
-        let names = member_names(
-            "Living Room",
+    fn members_follow_the_coordinator_in_name_order() {
+        let ordered = members(
+            Member::new("RINCON_K", "Kitchen (uuid:RINCON_K)"),
             [
-                "Living Room (uuid:RINCON_F0F6C1C15C6A01400)".to_owned(),
-                "Living Room (uuid:RINCON_F0F6C1C15CB001400)".to_owned(),
+                Member::new("RINCON_O", "office"),
+                Member::new("RINCON_B", "Bedroom"),
             ],
         );
-        assert_eq!(names, ["Living Room"]);
+        assert_eq!(
+            ordered,
+            [
+                Member::new("RINCON_K", "Kitchen"),
+                Member::new("RINCON_B", "Bedroom"),
+                Member::new("RINCON_O", "office"),
+            ]
+        );
     }
 
     #[test]
-    fn grouped_rooms_follow_the_coordinator_in_name_order() {
-        let names = member_names(
-            "Kitchen (uuid:RINCON_1)",
-            [
-                "office".to_owned(),
-                "Kitchen".to_owned(),
-                "Bedroom".to_owned(),
-            ],
+    fn playing_rooms_are_listed_first() {
+        let named = |name: &str, transport| {
+            let mut room = room(&[name]);
+            room.id = SpeakerId(name.to_owned());
+            room.transport = transport;
+            room
+        };
+        let mut rooms = vec![
+            named("Bathroom", Transport::Stopped),
+            named("office", Transport::Playing),
+            named("Kitchen", Transport::Paused),
+            named("Bedroom", Transport::Transitioning),
+        ];
+        sort_rooms(&mut rooms);
+
+        let order: Vec<String> = rooms.iter().map(Room::display_name).collect();
+        assert_eq!(order, ["Bedroom", "office", "Bathroom", "Kitchen"]);
+    }
+
+    #[test]
+    fn membership_checks_use_speaker_ids() {
+        let room = room(&["Kitchen", "Bedroom"]);
+        assert!(room.is_grouped());
+        assert!(room.contains(&SpeakerId("RINCON_1".into())));
+        assert!(!room.contains(&SpeakerId("RINCON_9".into())));
+    }
+
+    #[test]
+    fn artwork_paths_are_resolved_against_the_speaker() {
+        assert_eq!(
+            art_url("192.168.1.20", Some("/getaa?s=1&u=x-sonos-spotify")).as_deref(),
+            Some("http://192.168.1.20:1400/getaa?s=1&u=x-sonos-spotify")
         );
-        assert_eq!(names, ["Kitchen", "Bedroom", "office"]);
+        assert_eq!(
+            art_url("192.168.1.20", Some("https://cdn.example/art.jpg")).as_deref(),
+            Some("https://cdn.example/art.jpg")
+        );
+        assert_eq!(art_url("192.168.1.20", Some("  ")), None);
+        assert_eq!(art_url("192.168.1.20", None), None);
+    }
+
+    #[test]
+    fn hidden_speakers_are_read_from_escaped_topology() {
+        let response = concat!(
+            "<ZoneGroupState>&lt;ZoneGroupState&gt;&lt;ZoneGroups&gt;",
+            "&lt;ZoneGroup Coordinator=&quot;RINCON_A&quot; ID=&quot;RINCON_A:1&quot;&gt;",
+            "&lt;ZoneGroupMember UUID=&quot;RINCON_A&quot; ZoneName=&quot;Kitchen&quot;/&gt;",
+            "&lt;ZoneGroupMember UUID=&quot;RINCON_B&quot; ZoneName=&quot;Kitchen&quot; Invisible=&quot;1&quot;/&gt;",
+            "&lt;ZoneGroupMember UUID=&quot;RINCON_C&quot; ZoneName=&quot;Lounge&quot;&gt;",
+            "&lt;Satellite UUID=&quot;RINCON_D&quot; Invisible=&quot;1&quot; ZoneName=&quot;Lounge&quot;/&gt;",
+            "&lt;/ZoneGroupMember&gt;&lt;/ZoneGroup&gt;&lt;/ZoneGroups&gt;&lt;/ZoneGroupState&gt;",
+            "</ZoneGroupState>",
+        );
+        assert_eq!(
+            hidden_speakers(response),
+            [SpeakerId("RINCON_B".into()), SpeakerId("RINCON_D".into())]
+        );
+        assert!(hidden_speakers("not xml at all").is_empty());
     }
 
     #[test]

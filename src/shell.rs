@@ -4,17 +4,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Pixels, Size,
-    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions, px,
-    size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Pixels, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions, px, size,
 };
 
 use crate::household::Household;
 use crate::placement::{self, Screen};
 use crate::tray::{Tray, TrayEvent};
-use crate::ui::PopoverView;
-
-const POPOVER_SIZE: Size<Pixels> = size(px(360.0), px(480.0));
+use crate::ui::{self, PopoverView};
 
 /// Clicking the tray icon while the popover is open takes focus from the
 /// popover, which dismisses it, and then delivers the click, which would open
@@ -95,8 +92,12 @@ impl Shell {
                 usable: display.visible_bounds(),
             })
             .collect();
+        let wanted = size(
+            px(ui::WIDTH),
+            px(ui::preferred_height(self.household.read(cx))),
+        );
         let placement =
-            placement::place(anchor, &screens, POPOVER_SIZE).context("no display to open on")?;
+            placement::place(anchor, &screens, wanted).context("no display to open on")?;
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(placement.bounds)),
@@ -106,8 +107,9 @@ impl Shell {
             titlebar: None,
             kind: WindowKind::PopUp,
             window_decorations: Some(WindowDecorations::Client),
-            // Transparent so the view can draw its own rounded corners.
-            window_background: WindowBackgroundAppearance::Transparent,
+            // Usually the desktop shows through, blurred; the view tints it
+            // and draws its own rounded edge.
+            window_background: ui::window_background(cx),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -120,6 +122,11 @@ impl Shell {
         let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| PopoverView::new(household, window, cx))
         })?;
+
+        #[cfg(target_os = "macos")]
+        if let Err(error) = window.update(cx, |_, window, _| round_corners(window)) {
+            tracing::debug!("could not round the popover's corners: {error:#}");
+        }
 
         // The view goes away with its window, however that was closed.
         cx.observe_release(&view, |shell, _, _| {
@@ -134,4 +141,41 @@ impl Shell {
         cx.activate(true);
         Ok(())
     }
+}
+
+/// Clips the window's contents to the popover's rounded shape.
+///
+/// The view draws its own rounded edge, but the system blur behind it fills
+/// the window's whole rectangle and would show as square corners. Masking the
+/// content view's layer clips the blur along with everything else.
+#[cfg(target_os = "macos")]
+fn round_corners(window: &gpui_kit::Window) {
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // Named in full: GPUI's `Window` has its own, unrelated `window_handle`.
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: the handle comes from a live GPUI window on the main thread,
+    // which is where windows are created and where this runs; AppKit keeps
+    // the view alive for at least as long as that window is open.
+    let view: &NSView = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+
+    let Some(ns_window) = view.window() else {
+        return;
+    };
+    let Some(content) = ns_window.contentView() else {
+        return;
+    };
+    content.setWantsLayer(true);
+    if let Some(layer) = content.layer() {
+        layer.setCornerRadius(f64::from(ui::CORNER_RADIUS));
+        layer.setMasksToBounds(true);
+    }
+    // The shadow is cut to the window's shape, which has just changed.
+    ns_window.invalidateShadow();
 }
