@@ -1,4 +1,4 @@
-name: Deploy site
+name: "🌐 Deploy site"
 
 # Publishes the site/ folder to GitHub Pages (https://sonibar.app).
 
@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   deploy:
+    name: "🚀 Deploy to GitHub Pages"
     # macOS, where the app is developed, so it builds with no extra system
     # libraries. The stylesheet it writes is the same on every platform.
     runs-on: macos-latest
@@ -37,15 +38,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v4
+      - name: "🦀 Install Rust toolchain"
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Write the theme files from the app
+      - name: "⚡ Restore Rust cache"
+        uses: Swatinem/rust-cache@v2
+      - name: "🎨 Write the theme files from the app"
         # site/theme.css and site/theme.js are not committed. If this fails,
         # so does the deploy: better no update than a page with no colours.
         run: cargo run --locked --example site-styles
-      - name: Sample albums for the now-playing card
+      - name: "💿 Sample albums for the now-playing card"
         # collection.json is 7 MB and sends no CORS header, so the page reads
         # this small same-origin sample instead. On failure the committed
         # sample is kept.
@@ -63,9 +66,12 @@ jobs:
           json.dump(sample, open("site/albums.json", "w"), ensure_ascii=False, separators=(",", ":"))
           PY
           rm -f collection.json
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: "🔧 Configure Pages"
+        uses: actions/configure-pages@v5
+      - name: "⬆️ Upload site"
+        uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - id: deployment
+      - name: "🚀 Deploy"
+        id: deployment
         uses: actions/deploy-pages@v4
