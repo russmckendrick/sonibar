@@ -1,6 +1,7 @@
 //! The popover's contents: the list of rooms, and the settings page.
 
 mod glass;
+mod marquee;
 mod media;
 mod network;
 
@@ -20,6 +21,7 @@ use gpui_kit::{
 };
 
 use self::glass::Glass;
+use self::marquee::Marquee;
 use crate::assets::{AppIcon, SpeakerIcon};
 use crate::household::Household;
 use crate::model::{Connection, Member, Room, SpeakerId};
@@ -540,11 +542,9 @@ impl PopoverView {
                             )
                             .when_some(subtitle(room), |name, subtitle| {
                                 name.child(
-                                    div()
-                                        .truncate()
+                                    Marquee::new(("subtitle", index), subtitle)
                                         .text_size(px(11.0))
-                                        .text_color(glass.text_dim)
-                                        .child(subtitle),
+                                        .text_color(glass.text_dim),
                                 )
                             }),
                     ),
@@ -623,14 +623,14 @@ impl PopoverView {
                                     .child(room.display_name()),
                             )
                             .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(glass.text_dim)
-                                    .child(
-                                        subtitle(room)
-                                            .unwrap_or_else(|| "Nothing playing".to_owned()),
-                                    ),
+                                // Scrolls when the track and group names
+                                // together are too long to show at once.
+                                Marquee::new(
+                                    ("subtitle", index),
+                                    subtitle(room).unwrap_or_else(|| "Nothing playing".to_owned()),
+                                )
+                                .text_size(px(12.0))
+                                .text_color(glass.text_dim),
                             ),
                     )
                     .child(self.render_transport(index, room, glass, cx)),
