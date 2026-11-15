@@ -1,0 +1,416 @@
+name: "🧪 CI"
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'README.md'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'README.md'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: true
+
+jobs:
+  rust-audit:
+    name: "🔐 Rust Audit"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🔧 Install cargo-audit"
+        uses: taiki-e/install-action@84f5ac3124727fb3d284d4d22ee9ab3654fd09a6 # v2
+        with:
+          tool: cargo-audit@0.22.2
+          fallback: none
+
+      - name: "🔐 Audit locked Rust dependencies"
+        run: cargo audit --file Cargo.lock
+
+  check:
+    name: "✅ Check (${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Each platform has its own tray, window and autostart code, so one
+      # failing says nothing about the others.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🦀 Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: "🐧 Install Linux build dependencies"
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-build-deps
+
+      - name: "⚡ Restore Rust cache"
+        uses: Swatinem/rust-cache@v2
+
+      - name: "🎨 Check formatting"
+        run: cargo fmt --check
+
+      - name: "🔎 Check compilation"
+        run: cargo check
+
+      - name: "📎 Lint"
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: "🧪 Test"
+        run: cargo test
+
+  release-version:
+    name: "🏷️ Release Version"
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🏷️ Validate release metadata"
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CARGO_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+
+          echo "Tag version: ${TAG_VERSION}"
+          echo "Cargo version: ${CARGO_VERSION}"
+
+          if [ "${CARGO_VERSION}" != "${TAG_VERSION}" ]; then
+            echo "Cargo.toml version must match ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+          test -s "docs/releases/${TAG_VERSION}.md"
+
+  build-linux:
+    name: "📦 Build (${{ matrix.artifact }})"
+    needs: [check, rust-audit, release-version]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            artifact: sonibar-linux-amd64
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            artifact: sonibar-linux-arm64
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🦀 Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: "🐧 Install Linux build dependencies"
+        uses: ./.github/actions/linux-build-deps
+
+      - name: "⚡ Restore Rust cache"
+        uses: Swatinem/rust-cache@v2
+
+      - name: "🏗️ Build release binary"
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: "🏷️ Rename binary"
+        run: cp target/${{ matrix.target }}/release/sonibar ${{ matrix.artifact }}
+
+      - name: "🔐 Generate checksum"
+        run: sha256sum ${{ matrix.artifact }} > ${{ matrix.artifact }}.sha256
+
+      - name: "⬆️ Upload artifact"
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.artifact }}.sha256
+
+  build-windows:
+    name: "📦 Build (sonibar-windows-amd64.exe)"
+    needs: [check, rust-audit, release-version]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    # One SimplySign login at a time across every run: a TOTP code is
+    # single-use, so an overlapping login from another run would fail.
+    concurrency:
+      group: certum-simplysign
+      cancel-in-progress: false
+
+    env:
+      ARTIFACT: sonibar-windows-amd64.exe
+      # Certum Authenticode signing is optional: when the secrets are unset
+      # the executable ships unsigned and SmartScreen warns. Setting the three
+      # CERTUM_* secrets turns signing on. A flag, never the seed itself: job
+      # env is visible to every step, third-party actions included.
+      SIGN_WINDOWS: ${{ secrets.CERTUM_OTP_URI != '' }}
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🦀 Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: "⚡ Restore Rust cache"
+        uses: Swatinem/rust-cache@v2
+
+      - name: "🏗️ Build release binary"
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: "🔏 Open the SimplySign session"
+        if: env.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        env:
+          CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+          CERTUM_CERT_SHA1: ${{ secrets.CERTUM_CERT_SHA1 }}
+        run: ./.github/scripts/Connect-SimplySign.ps1
+
+      - name: "🔏 Sign the Windows executable"
+        if: env.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        env:
+          CERTUM_CERT_SHA1: ${{ secrets.CERTUM_CERT_SHA1 }}
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/sonibar.exe"
+          signtool sign /sha1 $env:CERTUM_CERT_SHA1 /fd SHA256 /tr http://time.certum.pl /td SHA256 $exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool could not sign $exe" }
+          signtool verify /pa /v $exe
+          if ($LASTEXITCODE -ne 0) { throw "$exe does not carry a valid signature" }
+
+      - name: "⚠️ Note unsigned executable"
+        if: env.SIGN_WINDOWS != 'true'
+        shell: bash
+        run: |
+          echo "::notice::The Windows executable is unsigned: the CERTUM_* secrets are not configured. SmartScreen will warn on first run."
+          echo "The Windows executable in this release is **unsigned** (no Certum signing secrets configured); SmartScreen will warn on first run." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "🏷️ Rename binary"
+        shell: pwsh
+        run: Copy-Item "target/x86_64-pc-windows-msvc/release/sonibar.exe" $env:ARTIFACT
+
+      - name: "🔐 Generate checksum"
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 $env:ARTIFACT).Hash.ToLower()
+          "$hash  $env:ARTIFACT" | Out-File -Encoding ascii "$env:ARTIFACT.sha256"
+
+      - name: "⬆️ Upload artifact"
+        uses: actions/upload-artifact@v6
+        with:
+          name: sonibar-windows-amd64
+          path: |
+            ${{ env.ARTIFACT }}
+            ${{ env.ARTIFACT }}.sha256
+
+  build-macos:
+    name: "🍎 Build macOS DMG"
+    needs: [check, rust-audit, release-version]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+
+    env:
+      DMG: sonibar-macos-arm64.dmg
+      TARGET: aarch64-apple-darwin
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "🦀 Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: "⚡ Restore Rust cache"
+        uses: Swatinem/rust-cache@v2
+
+      - name: "🍎 Import Apple Developer certificate"
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH="${RUNNER_TEMP}/certificate.p12"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/sonibar-signing.keychain-db"
+
+          printf '%s' "${APPLE_CERTIFICATE}" | base64 --decode > "${CERTIFICATE_PATH}"
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security import "${CERTIFICATE_PATH}" -k "${KEYCHAIN_PATH}" -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "${KEYCHAIN_PATH}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+
+          IDENTITIES=$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" || true)
+          printf '%s\n' "${IDENTITIES}"
+          CERT_ID=$(printf '%s\n' "${IDENTITIES}" | sed -n 's/.*"\(Developer ID Application:.*\)".*/\1/p' | head -n 1)
+
+          if [ -z "${CERT_ID}" ]; then
+            echo "No Developer ID Application signing identity was found in the imported certificate." >&2
+            if printf '%s\n' "${IDENTITIES}" | grep -q '"Apple Distribution:'; then
+              echo "The imported certificate is an Apple Distribution certificate, which is for App Store distribution." >&2
+              echo "Direct-download notarized DMGs must be signed with a Developer ID Application certificate." >&2
+            fi
+            if printf '%s\n' "${IDENTITIES}" | grep -q '"Developer ID Installer:'; then
+              echo "The imported certificate is a Developer ID Installer certificate, which is for signing .pkg installers." >&2
+              echo "The .app bundle must be signed with a Developer ID Application certificate before the DMG is made." >&2
+            fi
+            echo "Create a Developer ID Application certificate, then export it from Keychain Access > My Certificates so the .p12 includes its private key." >&2
+            exit 1
+          fi
+
+          echo "SIGN_IDENTITY=${CERT_ID}" >> "$GITHUB_ENV"
+
+      - name: "🍎 Write App Store Connect API key"
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          MISSING=0
+          for SECRET_NAME in APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!SECRET_NAME}" ]; then
+              echo "${SECRET_NAME} GitHub secret is required for macOS notarization." >&2
+              MISSING=1
+            fi
+          done
+
+          if [ "${MISSING}" -ne 0 ]; then
+            exit 1
+          fi
+
+          if ! [[ "${APPLE_API_ISSUER}" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "APPLE_API_ISSUER must be the App Store Connect issuer UUID." >&2
+            exit 1
+          fi
+
+          if ! printf '%s' "${APPLE_API_PRIVATE_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
+            echo "APPLE_API_PRIVATE_KEY must contain the contents of the App Store Connect AuthKey .p8 file." >&2
+            exit 1
+          fi
+
+          API_KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
+          printf '%s' "${APPLE_API_PRIVATE_KEY}" > "${API_KEY_PATH}"
+          chmod 600 "${API_KEY_PATH}"
+          echo "APPLE_API_ISSUER=${APPLE_API_ISSUER}" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY=${APPLE_API_KEY}" >> "$GITHUB_ENV"
+          echo "APPLE_API_KEY_PATH=${API_KEY_PATH}" >> "$GITHUB_ENV"
+
+      # Sonibar is not a Tauri app, so the two scripts do what `tauri build`
+      # does for tokenuse: sign the bundle with the hardened runtime, notarize
+      # and staple it, then build, sign, notarize and staple the disk image.
+      - name: "🏗️ Build and sign the app bundle"
+        run: ./scripts/bundle-macos.sh release
+
+      - name: "📦 Build notarized DMG"
+        run: ./scripts/package-macos.sh "target/${TARGET}/release/Sonibar.app" "${DMG}"
+
+      - name: "🔐 Verify notarized DMG"
+        run: |
+          codesign --verify --verbose=2 "${DMG}"
+
+          MOUNT_DIR=$(mktemp -d "${RUNNER_TEMP}/sonibar-dmg.XXXXXX")
+          hdiutil attach "${DMG}" -readonly -nobrowse -mountpoint "${MOUNT_DIR}"
+          trap 'hdiutil detach "${MOUNT_DIR}" -quiet || true' EXIT
+
+          APP="${MOUNT_DIR}/Sonibar.app"
+          if [ ! -d "${APP}" ]; then
+            echo "Mounted DMG does not contain Sonibar.app" >&2
+            find "${MOUNT_DIR}" -maxdepth 2 -print >&2
+            exit 1
+          fi
+
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+          xcrun stapler validate "${APP}"
+          spctl -a -vv -t execute "${APP}"
+
+      - name: "🔐 Generate checksum"
+        run: shasum -a 256 "${DMG}" > "${DMG}.sha256"
+
+      - name: "⬆️ Upload artifact"
+        uses: actions/upload-artifact@v6
+        with:
+          name: sonibar-macos-arm64
+          path: |
+            ${{ env.DMG }}
+            ${{ env.DMG }}.sha256
+
+  release:
+    name: "🚀 Release"
+    needs: [build-linux, build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "📥 Check out repository"
+        uses: actions/checkout@v6
+
+      - name: "📦 Download all artifacts"
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: "🗂️ Collect release files"
+        run: |
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          ls -la release/
+
+      - name: "📝 Read release notes"
+        id: release-notes
+        run: |
+          NOTES_PATH="docs/releases/${GITHUB_REF_NAME#v}.md"
+          test -s "${NOTES_PATH}"
+          echo "path=${NOTES_PATH}" >> "$GITHUB_OUTPUT"
+          echo "name=$(head -n 1 "${NOTES_PATH}" | sed 's/^# //')" >> "$GITHUB_OUTPUT"
+
+      - name: "🚀 Create GitHub Release"
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release/*
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          name: ${{ steps.release-notes.outputs.name }}
+          body_path: ${{ steps.release-notes.outputs.path }}
+
+  update-tap:
+    name: "🍺 Update Homebrew Tap"
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/update-tap.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+    secrets: inherit

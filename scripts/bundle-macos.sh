@@ -1,27 +1,45 @@
 #!/usr/bin/env bash
-# Builds target/release/Sonibar.app, a menu-bar-only macOS application bundle.
+# Builds Sonibar.app, a menu-bar-only macOS application bundle.
 #
-# The bundle is ad-hoc signed, which is enough to run it on this Mac. To give
-# it to anyone else it needs a Developer ID signature and notarisation.
+#   ./scripts/bundle-macos.sh [release|debug]
+#
+# Environment:
+#   TARGET         Rust target triple to build for, such as
+#                  aarch64-apple-darwin. Defaults to this machine's.
+#   SIGN_IDENTITY  Code-signing identity, such as
+#                  "Developer ID Application: Name (TEAMID)". Defaults to an
+#                  ad-hoc signature, which is enough to run the app on the Mac
+#                  that built it but not to give it to anyone else.
+#
+# Prints the path of the bundle on its last line.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 profile="${1:-release}"
-if [[ "$profile" == "release" ]]; then
-    cargo build --release
-else
-    cargo build
-fi
+target="${TARGET:-}"
+identity="${SIGN_IDENTITY:--}"
 
+build=(cargo build)
+[[ "$profile" == "release" ]] && build+=(--release)
+[[ -n "$target" ]] && build+=(--target "$target")
+"${build[@]}"
+
+out="target/${target:+$target/}$profile"
 version="$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' | head -n 1)"
-app="target/$profile/Sonibar.app"
+app="$out/Sonibar.app"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp packaging/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-cp "target/$profile/sonibar" "$app/Contents/MacOS/sonibar"
+cp "$out/sonibar" "$app/Contents/MacOS/sonibar"
 sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+
+if [[ "$identity" == "-" ]]; then
+    codesign --force --sign - "$app"
+else
+    # Notarisation requires the hardened runtime and a secure timestamp.
+    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+fi
 
 echo "Built $app"

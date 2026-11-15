@@ -1,0 +1,19 @@
+# Advisories `cargo audit` is told to pass over. Each needs a reason here and
+# an entry in docs/development/deployments.md, and comes out when it can.
+
+[advisories]
+ignore = [
+    # quick-xml 0.31.0: memory exhaustion from unbounded namespace
+    # declarations, and quadratic time checking for duplicate attributes.
+    # Both are denial of service from crafted XML, fixed in quick-xml 0.41.
+    #
+    # It arrives through sonos-sdk 0.9.0 (the latest), which parses what
+    # speakers send with it. 0.41 has a different API, so the upgrade has to
+    # happen in sonos-sdk; it cannot be forced from here. The XML comes only
+    # from devices on the local network that answered Sonos discovery, and
+    # the worst outcome is Sonibar using a lot of memory or CPU.
+    #
+    # Remove both when sonos-sdk moves to quick-xml 0.41 or later.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

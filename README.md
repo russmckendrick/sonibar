@@ -142,8 +142,15 @@ local-network permission prompt macOS requires):
 ```
 
 This writes `target/release/Sonibar.app`, ad-hoc signed for use on the Mac that
-built it. Distributing it to others needs a Developer ID signature and
-notarisation.
+built it. To wrap it in a disk image:
+
+```bash
+./scripts/package-macos.sh target/release/Sonibar.app Sonibar.dmg
+```
+
+Distributing it to others needs a Developer ID signature and notarisation,
+which both scripts do when given the credentials; the release pipeline uses
+them that way. See [docs/development/deployments.md](docs/development/deployments.md).
 
 ### Linux
 

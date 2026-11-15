@@ -1,0 +1,27 @@
+name: "Linux build dependencies"
+description: "Install the apt packages required to build Sonibar on Linux runners."
+
+runs:
+  using: "composite"
+  steps:
+    - name: "🐧 Install Linux build dependencies"
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+
+        # What GPUI links against: font discovery, keyboard handling, and the
+        # X11 and Wayland client libraries. Rendering goes through Vulkan,
+        # which is loaded at run time and so is not needed to build.
+        sudo apt-get install -y \
+          libasound2-dev \
+          libfontconfig1-dev \
+          libwayland-dev \
+          libx11-xcb-dev \
+          libxcb1-dev \
+          libxkbcommon-dev \
+          libxkbcommon-x11-dev \
+          libssl-dev \
+          libzstd-dev \
+          pkg-config

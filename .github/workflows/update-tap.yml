@@ -1,0 +1,111 @@
+name: "🍺 Update Homebrew Tap"
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to submit. Defaults to the latest GitHub release.
+        required: false
+        type: string
+
+jobs:
+  update-tap:
+    name: "🍺 Update Homebrew Tap"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "🏷️ Get release version"
+        id: version
+        run: |
+          VERSION="${{ inputs.release_tag }}"
+
+          if [ -z "${VERSION}" ]; then
+            VERSION=$(curl -s https://api.github.com/repos/${{ github.repository }}/releases/latest | jq -r .tag_name)
+          fi
+
+          if [ -z "${VERSION}" ] || [ "${VERSION}" = "null" ]; then
+            echo "Unable to determine release version" >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Using version: ${VERSION}"
+
+      - name: "🔐 Download checksum"
+        run: |
+          mkdir -p build
+          VERSION=${{ steps.version.outputs.version }}
+          file=sonibar-macos-arm64.dmg.sha256
+
+          for attempt in 1 2 3 4 5; do
+            if curl -L --fail -o "build/${file}" "https://github.com/${{ github.repository }}/releases/download/${VERSION}/${file}"; then
+              break
+            fi
+
+            if [ "${attempt}" -eq 5 ]; then
+              echo "Failed to download ${file} after ${attempt} attempts" >&2
+              exit 1
+            fi
+
+            echo "${file} not ready yet, retrying..."
+            sleep 5
+          done
+
+      - name: "📥 Clone homebrew-tap"
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      # Sonibar is a menu bar app with no command-line use, so there is a
+      # cask for the macOS disk image and no formula.
+      - name: "🍻 Update cask"
+        run: |
+          VERSION=${{ steps.version.outputs.version }}
+          DMG_SHA=$(cut -d' ' -f1 build/sonibar-macos-arm64.dmg.sha256)
+
+          cd homebrew-tap
+          mkdir -p Casks
+
+          cat > Casks/sonibar.rb << EOF
+          cask "sonibar" do
+            version "${VERSION#v}"
+            sha256 "${DMG_SHA}"
+
+            url "https://github.com/${{ github.repository }}/releases/download/v#{version}/sonibar-macos-arm64.dmg"
+            name "Sonibar"
+            desc "Unofficial menu bar controller for Sonos speakers"
+            homepage "https://github.com/${{ github.repository }}"
+            depends_on arch: :arm64
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            app "Sonibar.app"
+
+            zap trash: [
+              "~/Library/Application Support/sonibar",
+              "~/Library/LaunchAgents/Sonibar.plist",
+            ]
+          end
+          EOF
+
+          git config user.name "GitHub Action"
+          git config user.email "action@github.com"
+          git add -A -- Casks
+
+          if git diff --cached --quiet; then
+            echo "Cask already up to date"
+            exit 0
+          fi
+
+          git commit -m "Update sonibar to ${VERSION}"
+          git push
