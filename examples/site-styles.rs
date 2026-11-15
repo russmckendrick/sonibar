@@ -5,8 +5,8 @@
 //! cargo run --example site-styles -- out/    # into another directory
 //! ```
 //!
-//! The files are not committed: the deploy workflow runs this, and so does
-//! the local preview.
+//! The files are committed, and a test fails when they are out of date, so
+//! run this after changing a theme or the glass.
 
 use std::path::PathBuf;
 

@@ -441,7 +441,7 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             </div>
             <div class="label" style="padding-top:8px">About</div>
             <div class="panel appearance">
-              <span id="version">Sonibar</span>
+              <span>Sonibar</span>
               <span class="hint">An unofficial, independent project. Not affiliated with, endorsed by, or connected to Sonos, Inc.</span>
             </div>
           </div>
@@ -455,10 +455,9 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
 <script>
 // The theme and background pickers on the popover's Settings page. The
 // themes themselves, and their names, come from theme.css and theme.js.
-const { themes, backdrops, version } = window.SONIBAR;
+const { themes, backdrops } = window.SONIBAR;
 const HINTS = { clear: 'The desktop shows through.', frosted: 'A hint of the desktop.', solid: 'Nothing shows through.' };
 const root = document.documentElement;
-document.getElementById('version').textContent = 'Sonibar ' + version;
 
 function choose(change, remember = true) {
   Object.assign(root.dataset, change);

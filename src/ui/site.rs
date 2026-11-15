@@ -2,7 +2,10 @@
 //!
 //! The page in `site/` draws a working model of the popover. Rather than keep
 //! a copy of the themes and of how the glass is derived from them, it loads
-//! what this module writes, so the two cannot drift apart:
+//! what this module writes, so the two cannot drift apart.
+//!
+//! The files are committed, so that publishing the page needs no build. After
+//! changing a theme or the glass, write them again; a test fails until then:
 //!
 //! ```bash
 //! cargo run --example site-styles
@@ -178,8 +181,7 @@ pub fn script() -> String {
     format!(
         "// Generated from src/theme.rs and src/settings.rs by\n\
          // `cargo run --example site-styles`. Do not edit.\n\
-         window.SONIBAR = {{\n  version: {},\n  themes: [\n    {}\n  ],\n  backdrops: [\n    {}\n  ],\n}};\n",
-        quote(env!("CARGO_PKG_VERSION")),
+         window.SONIBAR = {{\n  themes: [\n    {}\n  ],\n  backdrops: [\n    {}\n  ],\n}};\n",
         entries(
             THEMES
                 .iter()
@@ -198,6 +200,23 @@ pub fn script() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The committed copies in `site/` are what the page is published with.
+    #[test]
+    fn the_committed_theme_files_are_up_to_date() {
+        let site = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site");
+        for (name, expected) in [("theme.css", stylesheet()), ("theme.js", script())] {
+            let path = site.join(name);
+            let committed = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+                // Git may check the file out with Windows line endings.
+                .replace("\r\n", "\n");
+            assert!(
+                committed == expected,
+                "site/{name} is out of date: run `cargo run --example site-styles` and commit the result"
+            );
+        }
+    }
 
     #[test]
     fn every_theme_and_backdrop_has_a_rule() {

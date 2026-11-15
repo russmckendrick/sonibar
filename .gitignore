@@ -1,4 +1,1 @@
 /target
-# Written from the app by `cargo run --example site-styles`.
-/site/theme.css
-/site/theme.js

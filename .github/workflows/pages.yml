@@ -8,13 +8,6 @@ on:
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"
-      # The page's colours are written from the app's own themes.
-      - "src/theme.rs"
-      - "src/settings.rs"
-      - "src/ui/glass.rs"
-      - "src/ui/site.rs"
-      - "examples/site-styles.rs"
-      - "Cargo.toml"
   workflow_dispatch:
   schedule:
     - cron: "0 6 * * 1" # Mondays: refresh the album sample
@@ -31,23 +24,16 @@ concurrency:
 jobs:
   deploy:
     name: "🚀 Deploy to GitHub Pages"
-    # macOS, where the app is developed, so it builds with no extra system
-    # libraries. The stylesheet it writes is the same on every platform.
-    runs-on: macos-latest
+    # Nothing is built here. The page's colours, site/theme.css and
+    # site/theme.js, are written from the app and committed; a test in CI
+    # fails if they fall behind it.
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: "📥 Check out repository"
         uses: actions/checkout@v4
-      - name: "🦀 Install Rust toolchain"
-        run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: "⚡ Restore Rust cache"
-        uses: Swatinem/rust-cache@v2
-      - name: "🎨 Write the theme files from the app"
-        # site/theme.css and site/theme.js are not committed. If this fails,
-        # so does the deploy: better no update than a page with no colours.
-        run: cargo run --locked --example site-styles
       - name: "💿 Sample albums for the now-playing card"
         # collection.json is 7 MB and sends no CORS header, so the page reads
         # this small same-origin sample instead. On failure the committed
