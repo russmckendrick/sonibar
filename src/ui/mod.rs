@@ -1,6 +1,7 @@
 //! The popover's contents: the list of rooms, and the settings page.
 
 mod glass;
+mod map;
 mod marquee;
 mod media;
 mod network;
@@ -113,6 +114,13 @@ enum Page {
     Settings,
 }
 
+/// The two ways the network page can show the household.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NetworkView {
+    Map,
+    List,
+}
+
 impl Page {
     fn title(self) -> &'static str {
         match self {
@@ -137,6 +145,14 @@ pub struct PopoverView {
     target: Option<SpeakerId>,
     /// Speakers whose details are open on the network page.
     inspecting: HashSet<SpeakerId>,
+    /// Whether the network page shows the map or the list.
+    network_view: NetworkView,
+    /// When the map was last brought up, which its entrance is timed from.
+    map_opened: Instant,
+    /// The speaker picked out on the map.
+    selected_node: Option<SpeakerId>,
+    /// When the map was last copied, to confirm it for a moment.
+    copied_at: Option<Instant>,
     /// Whether the window has been focused yet; it must not be dismissed for
     /// being inactive before it was ever active.
     activated: bool,
@@ -192,6 +208,10 @@ impl PopoverView {
             editing: None,
             target: None,
             inspecting: HashSet::new(),
+            network_view: NetworkView::Map,
+            map_opened: Instant::now(),
+            selected_node: None,
+            copied_at: None,
             activated: window.is_window_active(),
             _subscriptions: subscriptions,
             _refresh: refresh,
@@ -210,7 +230,11 @@ impl PopoverView {
         // the last time the page was open.
         match page {
             Page::Media => self.send(Command::LoadMedia, cx),
-            Page::Network => self.send(Command::LoadNetwork, cx),
+            Page::Network => {
+                self.send(Command::LoadNetwork, cx);
+                // The map draws itself in afresh each time it is opened.
+                self.map_opened = Instant::now();
+            }
             Page::Rooms | Page::Settings => {}
         }
 
@@ -1607,6 +1631,8 @@ mod tests {
             wired: !bonded,
             frequency_mhz: Some(2437),
             bonded,
+            bonded_to: None,
+            missing: false,
             role: None,
             battery: None,
             generation: None,
@@ -1622,6 +1648,13 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.click("network", cx);
+            // The page opens on the map, which shows the same speakers.
+            assert!(window.try_find("map-node-RINCON_A").is_some());
+            assert!(window.try_find("map-node-RINCON_Z").is_some());
+            assert!(window.try_find("node-RINCON_A").is_none());
+
+            window.click("network-view-list", cx);
+            assert!(window.try_find("map-node-RINCON_A").is_none());
             assert!(window.try_find("node-RINCON_A").is_some());
             // Bonded speakers are not rooms, but they are on the network.
             assert!(window.try_find("node-RINCON_Z").is_some());
@@ -1656,6 +1689,60 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.click("rediscover", cx))
             .expect("the window is open");
         assert_eq!(log.take(), [Command::Rediscover]);
+    }
+
+    #[gpui_kit::test]
+    fn map_shows_details_and_copies_itself_as_mermaid(cx: &mut TestAppContext) {
+        let rooms = vec![room("RINCON_A", "Bedroom", Transport::Playing)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let node = NetworkNode {
+            id: SpeakerId("RINCON_A".into()),
+            room: "Bedroom".to_owned(),
+            model: Some("Sonos One".to_owned()),
+            ip: Some("192.168.1.20".to_owned()),
+            software: None,
+            wired: true,
+            frequency_mhz: None,
+            bonded: false,
+            bonded_to: None,
+            missing: false,
+            role: None,
+            battery: None,
+            generation: None,
+            microphone: false,
+            airplay: false,
+        };
+        cx.update(|cx| household.update(cx, |household, _| household.set_network(vec![node])));
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("network", cx);
+            // Picking a speaker pins its details under the map.
+            assert!(window.try_find("details-RINCON_A").is_none());
+            window.click("map-node-RINCON_A", cx);
+            assert!(window.try_find("details-RINCON_A").is_some());
+            // Picking it again lets go of it.
+            window.click("map-node-RINCON_A", cx);
+            assert!(window.try_find("details-RINCON_A").is_none());
+
+            window.click("copy-mermaid", cx);
+        })
+        .expect("the window is open");
+
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("the map was copied");
+        assert_eq!(
+            copied,
+            concat!(
+                "flowchart LR\n",
+                "    net((\"Network\"))\n",
+                "    n0[\"Bedroom<br/>Sonos One\"]\n",
+                "    net ==>|\"Ethernet\"| n0\n",
+            )
+        );
+        assert_eq!(log.take(), [Command::LoadNetwork]);
     }
 
     #[gpui_kit::test]

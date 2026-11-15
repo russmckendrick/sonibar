@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en" data-dark="true" data-backdrop="clear">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sonibar: Sonos controls in your menu bar</title>
+<meta name="description" content="Sonibar puts play, pause, volume and grouping for every Sonos room in your menu bar or system tray. Free, open source, for macOS, Windows and Linux. Unofficial; not affiliated with Sonos, Inc.">
+<meta name="theme-color" content="#2A5CA8">
+<link rel="canonical" href="https://sonibar.app/">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="logo.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sonibar.app/">
+<meta property="og:title" content="Sonibar: Sonos controls in your menu bar">
+<meta property="og:description" content="Every room, one click away. A tray-only Sonos controller for macOS, Windows and Linux, in twelve themes.">
+<meta property="og:image" content="https://sonibar.app/logo.png">
+<meta name="twitter:card" content="summary">
+<script>
+  // Apply the saved theme before first paint so the page never flashes.
+  try {
+    var s = JSON.parse(localStorage.getItem('sonibar') || '{}');
+    if (s.backdrop) document.documentElement.dataset.backdrop = s.backdrop;
+    if (s.theme) document.documentElement.dataset.theme = s.theme;
+  } catch (e) {}
+</script>
+<style>
+/* A theme is five colours, exactly as in the app's src/theme.rs. Everything
+   else on the page is derived from them, as src/ui/glass.rs does. */
+@property --bg        { syntax: '<color>'; inherits: true; initial-value: #1C1C1E; }
+@property --surface   { syntax: '<color>'; inherits: true; initial-value: #2E2E31; }
+@property --text      { syntax: '<color>'; inherits: true; initial-value: #F2F2F0; }
+@property --accent    { syntax: '<color>'; inherits: true; initial-value: #F0764A; }
+@property --on-accent { syntax: '<color>'; inherits: true; initial-value: #1C1C1E; }
+
+:root {
+  --tint-o: .42; --panel-o: .42;
+  --edge: rgb(255 255 255 / .14);
+  --sheen: rgb(255 255 255 / .05);
+  --shadow: rgb(0 0 0 / .22);
+  --wash-o: 13%;
+  --danger: #FF8A80;
+
+  --text-dim: color-mix(in srgb, var(--text) 68%, var(--bg));
+  --text-faint: color-mix(in srgb, var(--text) 45%, var(--bg));
+  --tint: color-mix(in srgb, var(--bg) calc(var(--tint-o) * 100%), transparent);
+  --panel: color-mix(in srgb, var(--surface) calc(var(--panel-o) * 100%), transparent);
+  --panel-edge: color-mix(in srgb, var(--text) 9%, transparent);
+  --control: color-mix(in srgb, var(--text) 8%, transparent);
+  --control-hover: color-mix(in srgb, var(--text) 14%, transparent);
+  --control-active: color-mix(in srgb, var(--text) 20%, transparent);
+  --accent-wash: color-mix(in srgb, var(--accent) var(--wash-o), transparent);
+  --accent-2: var(--accent);
+  --accent-3: var(--accent);
+
+  transition: --bg .5s ease, --surface .5s ease, --text .5s ease, --accent .5s ease, --on-accent .5s ease;
+  color-scheme: dark;
+}
+@supports (color: oklch(from red l c h)) {
+  :root {
+    --accent-2: oklch(from var(--accent) l c calc(h + 75));
+    --accent-3: oklch(from var(--accent) l c calc(h - 70));
+  }
+}
+:root[data-dark="false"] {
+  --edge: rgb(255 255 255 / .7);
+  --sheen: rgb(255 255 255 / .35);
+  --shadow: rgb(0 0 0 / .07);
+  --wash-o: 10%;
+  --danger: #C62828;
+  color-scheme: light;
+}
+:root[data-backdrop="solid"]                       { --tint-o: 1;   --panel-o: .6; }
+:root[data-backdrop="frosted"]                     { --tint-o: .72; --panel-o: .55; }
+:root[data-backdrop="frosted"][data-dark="false"]  { --tint-o: .64; --panel-o: .6; }
+:root[data-backdrop="clear"][data-dark="false"]    { --tint-o: .36; --panel-o: .46; }
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+/* The desktop the glass sits on. */
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: -1;
+  background: #2a5ca8 url(wallpaper.webp) center / cover no-repeat;
+}
+/* Text straight on the wallpaper stays white whatever the theme. */
+.intro, footer { color: #fff; text-shadow: 0 1px 12px rgb(10 30 80 / .35); }
+.intro .btn, .intro .mark { text-shadow: none; }
+a { color: inherit; }
+h1, h2, h3, p { margin: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+/* Icons are the app's own SVGs, painted in the current text colour. */
+.i {
+  display: inline-block; flex: none;
+  width: 1em; height: 1em;
+  background: currentColor;
+  -webkit-mask: var(--i) center / contain no-repeat;
+          mask: var(--i) center / contain no-repeat;
+}
+
+/* ---- glass ---- */
+.glass {
+  background: var(--tint);
+  border: 1px solid var(--edge);
+  -webkit-backdrop-filter: blur(36px) saturate(1.5);
+          backdrop-filter: blur(36px) saturate(1.5);
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  border-radius: 14px;
+  box-shadow: 0 2px 10px var(--shadow);
+}
+
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; text-decoration: none; letter-spacing: -.01em; }
+.mark {
+  display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 9px;
+  background: var(--accent); color: var(--on-accent); font-size: 19px;
+}
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 44px; padding: 0 20px; border-radius: 99px;
+  font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  background: var(--control); border: 1px solid var(--panel-edge);
+  transition: transform .15s ease, background-color .15s ease;
+}
+.btn:hover { background: var(--control-hover); }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+
+/* ---- the one screen ---- */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 72px; align-items: center; min-height: calc(100vh - 64px); min-height: calc(100svh - 64px); padding-top: 40px; padding-bottom: 40px; }
+h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.03; letter-spacing: -.035em; font-weight: 750; margin: 28px 0 16px; text-wrap: balance; }
+h1 em { font-style: normal; }
+.lede { font-size: 19px; color: rgb(255 255 255 / .82); max-width: 24em; text-wrap: pretty; }
+.dots { display: flex; flex-wrap: wrap; gap: 10px; margin: 32px 0; }
+.dot { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle, var(--a) 0 36%, var(--b) 39%); box-shadow: 0 0 0 1px rgb(255 255 255 / .35); transition: transform .15s ease, box-shadow .15s ease; }
+.dot:hover { transform: scale(1.15); }
+.dot[aria-checked="true"] { box-shadow: 0 0 0 2px rgb(20 50 110 / .6), 0 0 0 4px #fff; }
+
+/* ---- the popover, drawn to the app's own measurements ---- */
+.stage { width: 372px; max-width: 100%; justify-self: end; }
+.popover {
+  position: relative; overflow: hidden;
+  border-radius: 18px;
+  box-shadow: 0 30px 80px -20px rgb(0 0 0 / .45), 0 8px 24px rgb(0 0 0 / .18);
+  font-size: 13px; line-height: 1.35;
+  user-select: none; -webkit-user-select: none;
+}
+.popover::before { content: ""; position: absolute; inset: 0 0 auto; height: 96px; background: linear-gradient(var(--sheen), transparent); pointer-events: none; }
+.page { position: relative; }
+.page[hidden] { display: none; }
+.head { display: flex; align-items: center; gap: 2px; height: 66px; padding: 0 13px 0 16px; }
+.head .tile { margin-right: 10px; }
+.head .tile { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 19px; }
+.head .titles { flex: 1; min-width: 0; }
+.head .name { font-size: 15px; font-weight: 600; }
+.head .status { font-size: 11px; color: var(--text-dim); }
+.ib {
+  display: grid; place-items: center; flex: none;
+  width: var(--d, 30px); height: var(--d, 30px); border-radius: 50%;
+  font-size: calc(var(--d, 30px) * .5);
+  transition: background-color .12s ease;
+}
+.ib:hover { background: var(--control-hover); }
+.ib:active { background: var(--control-active); }
+.rooms { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; min-height: 404px; }
+.card { display: flex; flex-direction: column; gap: 8px; padding: 12px; transition: background-color .3s ease, border-color .3s ease; }
+.card.playing { background: var(--accent-wash); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.line { display: flex; align-items: center; gap: 12px; }
+.line.tight { gap: 8px; }
+.room { flex: 1; min-width: 0; }
+.room .n { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room .s { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; }
+.marquee span { display: inline-block; padding-right: 32px; animation: scroll 16s linear infinite; }
+.card:not(.playing) .marquee span { animation-play-state: paused; }
+@keyframes scroll { 0%, 12% { transform: none; } 100% { transform: translateX(-100%); } }
+.transport { display: flex; align-items: center; gap: 2px; flex: none; }
+.toggle { --d: 36px; background: var(--control); }
+.playing .toggle { background: var(--accent); color: var(--on-accent); }
+.playing .toggle:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.toggle .i { --i: url(icons/play.svg); }
+.playing .toggle .i { --i: url(icons/pause.svg); }
+.vol { width: 20px; flex: none; text-align: right; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.grouped { background: var(--control-hover); color: var(--accent); }
+.dim { color: var(--text-dim); }
+
+.art { flex: none; width: 44px; height: 44px; border-radius: 10px; }
+.art.cover { background: conic-gradient(from 210deg at 30% 70%, var(--accent), var(--accent-2), var(--accent-3), var(--accent)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
+.art.speaker { display: grid; place-items: center; font-size: 34px; color: var(--text-dim); }
+.record { position: relative; flex: none; width: 48px; height: 48px; border-radius: 50%; background: #121214; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 2px 6px var(--shadow); }
+.record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle, transparent 54%, rgb(255 255 255 / .07) 55%, transparent 57%, transparent 68%, rgb(255 255 255 / .07) 69%, transparent 71%, transparent 82%, rgb(255 255 255 / .07) 83%, transparent 85%); }
+.record .i { position: absolute; inset: 0; width: auto; height: auto; }
+.record .sheen { color: rgb(255 255 255 / .1); }
+.record .label { color: var(--accent); animation: spin 1.8s linear infinite; animation-play-state: paused; }
+.playing .record .label { animation-play-state: running; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+.row { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px 0 4px; }
+.row .who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 42px; padding: 0 8px; border-radius: 10px; }
+.row .who:hover { background: var(--control); }
+.row .who .i { font-size: 24px; color: var(--text-dim); }
+.row .n { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .ib.play { background: var(--control); }
+.row .ib.play:hover { background: var(--control-hover); }
+.row .ib.link { color: var(--text-dim); }
+
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  flex: 1; min-width: 0; height: 18px; margin: 0; background: none; cursor: pointer;
+}
+.row input[type="range"] { flex: none; width: 92px; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--v, 50%), var(--control-hover) var(--v, 50%)); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--control-hover); }
+input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
+
+.label { font-size: 12px; color: var(--text-faint); padding: 2px 4px; }
+.settings { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 14px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.theme {
+  display: flex; align-items: center; gap: 8px;
+  height: 42px; padding: 0 8px; border-radius: 12px; text-align: left;
+  background: var(--panel); border: 1px solid var(--panel-edge);
+  font-size: 12px; min-width: 0;
+  transition: background-color .12s ease, border-color .2s ease;
+}
+.theme:hover { background: color-mix(in srgb, var(--panel), var(--text) 8%); }
+.theme[aria-checked="true"] { border-color: var(--accent); }
+.theme .sw { display: flex; align-items: center; justify-content: center; gap: 3px; flex: none; width: 26px; height: 26px; border-radius: 7px; background: var(--b); border: 1px solid var(--panel-edge); }
+.theme .sw::before { content: ""; width: 6px; height: 10px; border-radius: 2px; background: var(--t); }
+.theme .sw::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--a); }
+.theme .tn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme .i { font-size: 12px; color: var(--accent); visibility: hidden; }
+.theme[aria-checked="true"] .i { visibility: visible; }
+.appearance { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.appearance .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.appearance .hint { font-size: 11px; color: var(--text-dim); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 11px; background: var(--control); }
+.seg button { height: 26px; border-radius: 8px; font-size: 12px; color: var(--text-dim); transition: background-color .2s ease, color .2s ease; }
+.seg button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+
+footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
+
+@media (max-width: 860px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 48px; min-height: 0; padding-bottom: 56px; }
+  .stage { justify-self: start; }
+  footer { height: auto; padding-bottom: 24px; }
+}
+@media (max-width: 560px) { .wrap { padding: 0 16px; } .dots { max-width: 206px; } }
+@media (prefers-reduced-motion: reduce) {
+  :root { transition: none; }
+  .marquee span, .record .label { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<main class="wrap hero">
+    <div class="intro">
+      <a class="brand" href="https://github.com/russmckendrick/sonibar"><span class="mark"><i class="i" style="--i:url(icons/sonibar.svg)"></i></span>Sonibar</a>
+      <h1>Sonos, in your <em>menu bar</em>.</h1>
+      <p class="lede">Play, skip, volume and grouping for every room. macOS, Windows and Linux.</p>
+      <div class="dots" role="radiogroup" aria-label="Theme" data-dots></div>
+      <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
+    </div>
+
+    <!-- A working model of the popover. Try the buttons, then the gear. -->
+    <div class="stage">
+      <div class="popover glass" role="group" aria-label="Interactive preview of the Sonibar popover">
+        <div class="page" id="page-rooms">
+          <div class="head">
+            <span class="tile"><i class="i" style="--i:url(icons/sonibar.svg)"></i></span>
+            <div class="titles"><div class="name">Sonibar</div><div class="status" id="status">5 rooms · 1 playing</div></div>
+            <button class="ib" aria-label="Media"><i class="i" style="--i:url(icons/playlist.svg)"></i></button>
+            <button class="ib" aria-label="Network"><i class="i" style="--i:url(icons/wifi-high.svg)"></i></button>
+            <button class="ib" aria-label="Settings" id="open-settings"><i class="i" style="--i:url(icons/gear-six.svg)"></i></button>
+          </div>
+          <div class="rooms">
+            <div class="panel card playing">
+              <div class="line">
+                <div class="record"><i class="i sheen" style="--i:url(icons/record-sheen.svg)"></i><i class="i label" style="--i:url(icons/record-label.svg)"></i></div>
+                <div class="room"><div class="n">Dining Room + 3</div><div class="s marquee"><span>Record Player · Line-in · with Kitchen, Lounge, Office</span></div></div>
+                <div class="transport">
+                  <button class="ib" style="--d:28px" aria-label="Previous"><i class="i" style="--i:url(icons/skip-back.svg)"></i></button>
+                  <button class="ib toggle" aria-label="Play or pause Dining Room"><i class="i"></i></button>
+                  <button class="ib" style="--d:28px" aria-label="Next"><i class="i" style="--i:url(icons/skip-forward.svg)"></i></button>
+                </div>
+              </div>
+              <div class="line tight">
+                <button class="ib mute" style="--d:28px" aria-label="Mute Dining Room"><i class="i" style="--i:url(icons/speaker-high.svg)"></i></button>
+                <input type="range" min="0" max="100" value="38" aria-label="Dining Room volume">
+                <span class="vol">38</span>
+                <span class="ib grouped" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
+              </div>
+            </div>
+            <div class="panel row">
+              <div class="who"><i class="i" style="--i:url(speakers/one.svg)"></i><span class="n">Bathroom</span></div>
+              <input type="range" min="0" max="100" value="26" aria-label="Bathroom volume">
+              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
+              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
+            </div>
+            <div class="panel row">
+              <div class="who"><i class="i" style="--i:url(speakers/beam.svg)"></i><span class="n">Bedroom</span></div>
+              <input type="range" min="0" max="100" value="25" aria-label="Bedroom volume">
+              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
+              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
+            </div>
+            <div class="panel row">
+              <div class="who"><i class="i" style="--i:url(speakers/port.svg)"></i><span class="n">Record Player</span></div>
+              <input type="range" min="0" max="100" value="32" aria-label="Record Player volume">
+              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
+              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
+            </div>
+            <div class="panel row">
+              <div class="who"><i class="i" style="--i:url(speakers/move.svg)"></i><span class="n">Sonos Move</span></div>
+              <input type="range" min="0" max="100" value="30" aria-label="Sonos Move volume">
+              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
+              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="page" id="page-settings" hidden>
+          <div class="head">
+            <button class="ib" aria-label="Back to rooms" id="close-settings" style="margin-left:-4px"><i class="i" style="--i:url(icons/caret-left.svg)"></i></button>
+            <div class="titles"><div class="name">Settings</div></div>
+          </div>
+          <div class="settings">
+            <div class="label">Theme</div>
+            <div class="tiles" role="radiogroup" aria-label="Theme" data-themes></div>
+            <div class="label" style="padding-top:8px">Appearance</div>
+            <div class="panel appearance">
+              <div class="top"><span>Background</span><span class="hint" data-hint></span></div>
+              <div class="seg" role="radiogroup" aria-label="Background" data-backdrops></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+</main>
+
+<footer class="wrap">Free and open source. Unofficial: not affiliated with or endorsed by Sonos, Inc.</footer>
+
+<script>
+// The palettes from src/theme.rs: [slug, name, dark, background, surface, text, accent, on-accent].
+const THEMES = [
+  ['system',           'System',           null],
+  ['catppuccin-latte', 'Catppuccin Latte', false, '#EFF1F5', '#DCE0E8', '#4C4F69', '#8839EF', '#EFF1F5'],
+  ['catppuccin-mocha', 'Catppuccin Mocha', true,  '#1E1E2E', '#313244', '#CDD6F4', '#CBA6F7', '#1E1E2E'],
+  ['dracula',          'Dracula',          true,  '#282A36', '#44475A', '#F8F8F2', '#BD93F9', '#282A36'],
+  ['gruvbox-dark',     'Gruvbox Dark',     true,  '#282828', '#3C3836', '#EBDBB2', '#FE8019', '#282828'],
+  ['gruvbox-light',    'Gruvbox Light',    false, '#FBF1C7', '#EBDBB2', '#3C3836', '#D65D0E', '#FBF1C7'],
+  ['nord',             'Nord',             true,  '#2E3440', '#3B4252', '#ECEFF4', '#88C0D0', '#2E3440'],
+  ['one-dark',         'One Dark',         true,  '#282C34', '#353B45', '#ABB2BF', '#61AFEF', '#282C34'],
+  ['rose-pine',        'Rosé Pine',        true,  '#191724', '#26233A', '#E0DEF4', '#EBBCBA', '#191724'],
+  ['solarized-dark',   'Solarized Dark',   true,  '#002B36', '#073642', '#93A1A1', '#268BD2', '#FDF6E3'],
+  ['solarized-light',  'Solarized Light',  false, '#FDF6E3', '#EEE8D5', '#073642', '#268BD2', '#FDF6E3'],
+  ['tokyo-night',      'Tokyo Night',      true,  '#1A1B26', '#24283B', '#C0CAF5', '#7AA2F7', '#1A1B26'],
+];
+const SYSTEM = {
+  light: [false, '#F3F3F1', '#FFFFFF', '#1D1D1B', '#D4552B', '#FFFFFF'],
+  dark:  [true,  '#1C1C1E', '#2E2E31', '#F2F2F0', '#F0764A', '#1C1C1E'],
+};
+const BACKDROPS = [
+  ['clear',   'Clear',   'The desktop shows through.'],
+  ['frosted', 'Frosted', 'A hint of the desktop shows through.'],
+  ['solid',   'Solid',   'Nothing shows through.'],
+];
+
+const root = document.documentElement;
+const prefersDark = matchMedia('(prefers-color-scheme: dark)');
+const state = { theme: root.dataset.theme || 'system', backdrop: root.dataset.backdrop || 'clear' };
+if (!THEMES.some(t => t[0] === state.theme)) state.theme = 'system';
+if (!BACKDROPS.some(b => b[0] === state.backdrop)) state.backdrop = 'clear';
+
+const palette = slug => {
+  const theme = THEMES.find(t => t[0] === slug);
+  return theme[2] === null ? SYSTEM[prefersDark.matches ? 'dark' : 'light'] : theme.slice(2);
+};
+
+function apply() {
+  const [dark, bg, surface, text, accent, onAccent] = palette(state.theme);
+  root.dataset.dark = dark;
+  root.dataset.theme = state.theme;
+  root.dataset.backdrop = state.backdrop;
+  const set = (name, value) => root.style.setProperty(name, value);
+  set('--bg', bg); set('--surface', surface); set('--text', text); set('--accent', accent); set('--on-accent', onAccent);
+
+  document.querySelectorAll('.theme, .dot').forEach(tile => {
+    tile.setAttribute('aria-checked', tile.dataset.slug === state.theme);
+    if (tile.dataset.slug === 'system') paint(tile, palette('system'));
+  });
+  document.querySelectorAll('[data-backdrops] button').forEach(button =>
+    button.setAttribute('aria-checked', button.dataset.slug === state.backdrop));
+  const hint = BACKDROPS.find(b => b[0] === state.backdrop)[2];
+  document.querySelectorAll('[data-hint]').forEach(el => el.textContent = hint);
+  try { localStorage.setItem('sonibar', JSON.stringify(state)); } catch (e) {}
+}
+
+function paint(tile, [, bg, , text, accent]) {
+  const swatch = tile.querySelector('.sw') || tile;
+  swatch.style.setProperty('--b', bg);
+  swatch.style.setProperty('--t', text);
+  swatch.style.setProperty('--a', accent);
+}
+
+document.querySelectorAll('[data-themes]').forEach(group => {
+  for (const [slug, name] of THEMES) {
+    const tile = document.createElement('button');
+    tile.className = 'theme';
+    tile.dataset.slug = slug;
+    tile.setAttribute('role', 'radio');
+    tile.innerHTML = '<span class="sw"></span><span class="tn"></span><i class="i" style="--i:url(icons/check.svg)"></i>';
+    tile.querySelector('.tn').textContent = name;
+    paint(tile, palette(slug));
+    tile.addEventListener('click', () => { state.theme = slug; apply(); });
+    group.append(tile);
+  }
+});
+document.querySelectorAll('[data-dots]').forEach(group => {
+  for (const [slug, name] of THEMES) {
+    const dot = document.createElement('button');
+    dot.className = 'dot';
+    dot.dataset.slug = slug;
+    dot.title = name;
+    dot.setAttribute('role', 'radio');
+    dot.setAttribute('aria-label', name);
+    paint(dot, palette(slug));
+    dot.addEventListener('click', () => { state.theme = slug; apply(); });
+    group.append(dot);
+  }
+});
+document.querySelectorAll('[data-backdrops]').forEach(group => {
+  for (const [slug, name] of BACKDROPS) {
+    const button = document.createElement('button');
+    button.dataset.slug = slug;
+    button.setAttribute('role', 'radio');
+    button.textContent = name;
+    button.addEventListener('click', () => { state.backdrop = slug; apply(); });
+    group.append(button);
+  }
+});
+prefersDark.addEventListener('change', apply);
+apply();
+
+// The popover model: pages, play/pause, mute and volume.
+const pages = { rooms: document.getElementById('page-rooms'), settings: document.getElementById('page-settings') };
+const show = name => { for (const key in pages) pages[key].hidden = key !== name; };
+document.getElementById('open-settings').addEventListener('click', () => show('settings'));
+document.getElementById('close-settings').addEventListener('click', () => show('rooms'));
+const status = document.getElementById('status');
+document.querySelectorAll('.toggle').forEach(button => button.addEventListener('click', () => {
+  button.closest('.card').classList.toggle('playing');
+  const playing = document.querySelectorAll('.card.playing').length;
+  status.textContent = playing ? `5 rooms · ${playing} playing` : '5 rooms';
+}));
+document.querySelectorAll('.mute').forEach(button => button.addEventListener('click', () => {
+  const muted = button.classList.toggle('dim');
+  button.firstElementChild.style.setProperty('--i', `url(icons/${muted ? 'speaker-slash' : 'speaker-high'}.svg)`);
+}));
+document.querySelectorAll('input[type="range"]').forEach(slider => {
+  const sync = () => {
+    slider.style.setProperty('--v', slider.value + '%');
+    const readout = slider.nextElementSibling;
+    if (readout && readout.classList.contains('vol')) readout.textContent = slider.value;
+  };
+  slider.addEventListener('input', sync);
+  sync();
+});
+
+</script>
+</body>
+</html>

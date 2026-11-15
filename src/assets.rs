@@ -57,8 +57,11 @@ embedded_icons!(
     {
         Back => "caret-left",
         Check => "check",
+        Copy => "copy",
         Expand => "caret-down",
         Link => "link-simple",
+        List => "list-bullets",
+        Map => "tree-structure",
         Mark => "sonibar",
         Media => "playlist",
         Music => "music-notes",

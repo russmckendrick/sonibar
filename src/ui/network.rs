@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::glass::{self, Glass};
-use super::{PopoverView, speaker_icon};
+use super::{NetworkView, PopoverView, map, speaker_icon};
 use crate::assets::AppIcon;
 use crate::household::Device;
 use crate::model::{self, SpeakerId};
@@ -20,45 +20,126 @@ use crate::network::NetworkNode;
 impl PopoverView {
     pub(super) fn render_network(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
         let nodes = self.household.read(cx).network().to_vec();
-        let wired = nodes.iter().filter(|node| node.wired).count();
-        let summary = format!(
-            "{} speakers · {wired} on Ethernet · {} wireless",
-            nodes.len(),
-            nodes.len() - wired
-        );
-        let cards: Vec<AnyElement> = nodes
-            .iter()
-            .map(|node| self.render_node(node, glass, cx))
-            .collect();
+        let map = self.network_view == NetworkView::Map;
+
+        let views = h_flex()
+            .flex_none()
+            .w(px(132.0))
+            .gap_1()
+            .p(px(3.0))
+            .rounded(px(11.0))
+            .bg(glass.control)
+            .children(
+                [
+                    (NetworkView::Map, "Map", "map"),
+                    (NetworkView::List, "List", "list"),
+                ]
+                .map(|(view, label, slug)| {
+                    glass::segment(
+                        SharedString::from(format!("network-view-{slug}")),
+                        label,
+                        view == self.network_view,
+                        glass,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.network_view = view;
+                        this.map_opened = std::time::Instant::now();
+                        cx.notify();
+                    }))
+                }),
+            );
+        let toolbar = h_flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .px_3()
+            .pb_2()
+            .child(views)
+            .when(map && !nodes.is_empty(), |toolbar| {
+                toolbar.child(self.render_copy_button(glass, cx))
+            });
+
+        let body = if nodes.is_empty() {
+            h_flex()
+                .justify_center()
+                .py_6()
+                .child(Spinner::new().color(glass.text_dim))
+                .into_any_element()
+        } else if map {
+            v_flex()
+                .gap_3()
+                .child(self.render_map(glass, cx))
+                .child(self.render_map_legend(glass, map::has_groups(cx, self)))
+                .into_any_element()
+        } else {
+            let wired = nodes.iter().filter(|node| node.wired).count();
+            let summary = format!(
+                "{} speakers · {wired} on Ethernet · {} wireless",
+                nodes.len(),
+                nodes.len() - wired
+            );
+            let cards: Vec<AnyElement> = nodes
+                .iter()
+                .map(|node| self.render_node(node, glass, cx))
+                .collect();
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .px_1()
+                        .text_size(px(11.0))
+                        .text_color(glass.text_faint)
+                        .child(summary),
+                )
+                .children(cards)
+                .into_any_element()
+        };
+
+        // On the map, the speaker picked out has its details pinned beneath.
+        let selected = map
+            .then_some(self.selected_node.as_ref())
+            .flatten()
+            .and_then(|id| nodes.iter().find(|node| &node.id == id));
 
         v_flex()
-            .id("network-page")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .gap_2()
-            .px_3()
-            .pb_3()
-            .map(|page| {
-                if cards.is_empty() {
-                    page.child(
-                        h_flex()
-                            .justify_center()
-                            .py_6()
-                            .child(Spinner::new().color(glass.text_dim)),
-                    )
-                } else {
-                    page.child(
-                        div()
-                            .px_1()
-                            .text_size(px(11.0))
-                            .text_color(glass.text_faint)
-                            .child(summary),
-                    )
-                    .children(cards)
-                }
+            .child(toolbar)
+            .child(
+                div()
+                    .id("network-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .pb_3()
+                    .child(body),
+            )
+            .when_some(selected, |page, node| {
+                page.child(
+                    div()
+                        .id("map-details")
+                        .flex_none()
+                        .max_h(px(190.0))
+                        .overflow_y_scroll()
+                        .border_t_1()
+                        .border_color(glass.divider)
+                        .child(self.render_details(node, glass, cx)),
+                )
             })
             .into_any_element()
+    }
+
+    /// Picks a speaker out on the map, or lets go of the one picked out.
+    pub(super) fn select_node(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
+        if self.selected_node.as_ref() == Some(speaker) {
+            self.selected_node = None;
+        } else {
+            self.selected_node = Some(speaker.clone());
+            self.household
+                .update(cx, |household, cx| household.load_device(speaker, cx));
+        }
+        cx.notify();
     }
 
     fn toggle_inspecting(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
@@ -89,6 +170,7 @@ impl PopoverView {
             (true, false) => "Speaker".to_owned(),
         };
         let link = match node.band() {
+            _ if node.missing => node.link(),
             Some(band) => format!("{} · {band}", node.connection()),
             None => node.connection().to_owned(),
         };
@@ -203,7 +285,14 @@ impl PopoverView {
         let mut facts: Vec<(&'static str, String)> = Vec::new();
         facts.extend(node.role.map(|role| ("Role", role.name().to_owned())));
         facts.extend(node.battery.map(|battery| ("Battery", battery.describe())));
-        facts.push(("Connection", node.connection().to_owned()));
+        if node.missing {
+            facts.push((
+                "Status",
+                "Listed in this room, but not on the network".to_owned(),
+            ));
+        } else {
+            facts.push(("Connection", node.connection().to_owned()));
+        }
         facts.extend(node.band().map(|band| ("Radio", band)));
         facts.extend(node.ip.clone().map(|ip| ("IP address", ip)));
         // From the speaker itself, once it has answered.
@@ -248,8 +337,10 @@ impl PopoverView {
                     .map(|memory| ("Memory", format!("{memory} MB"))),
             );
         }
-        facts.push(("AirPlay", yes_no(node.airplay)));
-        facts.push(("Microphone on", yes_no(node.microphone)));
+        if !node.missing {
+            facts.push(("AirPlay", yes_no(node.airplay)));
+            facts.push(("Microphone on", yes_no(node.microphone)));
+        }
 
         v_flex()
             .id(SharedString::from(format!("details-{}", node.id)))

@@ -60,7 +60,22 @@ A room playing from a line-in shows a record, which turns while it plays.
 
 ### Network
 
-The Network page lists every speaker, including ones bonded into another
+The Network page opens on a **map** of the household. Each room is a card,
+joined to your network by a solid line if it has an Ethernet link or a dashed
+one if it is wireless. A room made of several speakers shows them inside its
+card: the left and right of a stereo pair side by side, likewise a pair of
+surrounds, with a soundbar above and a subwoofer beneath. A speaker the room is
+set up with but which is not answering (switched off, say) is drawn as a dashed
+outline marked *Not on the network*. Rooms playing together carry a tag saying
+so, and pulses run along the links to whatever is playing.
+Click a speaker to pin its details under the map. **Copy as Mermaid** puts the
+same diagram on the clipboard as [Mermaid](https://mermaid.js.org) text, ready
+to paste into Obsidian, GitHub or any other Mermaid renderer.
+
+The map shows what the household reports. It does not show which wireless
+speaker relays through which, because speakers do not say.
+
+Switch to **List** for the same speakers as a list, including ones bonded into another
 speaker's room (stereo pairs, surrounds, subs) and network extenders: model, IP
 address, software version, whether it has an Ethernet link, and the radio band
 and channel it is on. Click a speaker for the rest: its role in a stereo pair
@@ -157,6 +172,7 @@ tray icon ──click──▶ Shell ──opens──▶ PopoverView ──obse
 | `sonos.rs` | A worker thread owning all blocking network calls to the speakers. |
 | `media.rs` | Favourites, playlists and line-in sources, read from a speaker's listing. |
 | `network.rs` | Each speaker's network details, read from the household topology. |
+| `diagram.rs` | The network map's layout, and the same map as Mermaid text. |
 | `xml.rs` | The little XML reading the two modules above need. |
 | `http.rs` | Plain HTTP for artwork, and for the UPnP calls `sonos-sdk` does not expose. |
 | `model.rs` | Plain data shared by the above. |

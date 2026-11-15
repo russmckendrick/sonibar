@@ -1,6 +1,6 @@
 //! How each speaker is connected, read from the household's topology.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::SpeakerId;
 use crate::xml;
@@ -23,6 +23,11 @@ pub struct NetworkNode {
     /// Whether the speaker is bonded into another speaker's room (the second
     /// of a stereo pair, or a surround or sub) rather than being a room itself.
     pub bonded: bool,
+    /// For a bonded speaker, the speaker whose room it is part of.
+    pub bonded_to: Option<SpeakerId>,
+    /// Whether the household lists this speaker as part of a room but it is
+    /// not answering: switched off, unplugged, or out of range.
+    pub missing: bool,
     /// The part the speaker plays in a stereo pair or home theatre.
     pub role: Option<Role>,
     /// For portable speakers, how much charge is left.
@@ -53,6 +58,17 @@ impl Role {
             Self::Sub => "Subwoofer",
             Self::SurroundLeft => "Left surround",
             Self::SurroundRight => "Right surround",
+        }
+    }
+
+    /// A name that fits where space is tight.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Sub => "Sub",
+            Self::SurroundLeft => "Surround L",
+            Self::SurroundRight => "Surround R",
         }
     }
 
@@ -118,6 +134,18 @@ impl NetworkNode {
         if self.wired { "Ethernet" } else { "Wireless" }
     }
 
+    /// How the speaker is linked, as one phrase: "Ethernet",
+    /// "2.4 GHz · channel 6", or that it is not there at all.
+    pub fn link(&self) -> String {
+        if self.missing {
+            return "Not on the network".to_owned();
+        }
+        match self.band() {
+            Some(band) if !self.wired => band,
+            _ => self.connection().to_owned(),
+        }
+    }
+
     /// The radio band and channel, such as "2.4 GHz · channel 6".
     ///
     /// Wired speakers report one too: they keep a radio running to relay to
@@ -150,18 +178,41 @@ pub fn nodes(zone_group_state: &str) -> Vec<NetworkNode> {
 
     // Stereo pairs and home theatres list every speaker's channels on each
     // of their members, as `ID:channels;ID:channels`.
-    let roles: HashMap<&str, Role> = tags()
+    let sets: Vec<Vec<(&str, &str)>> = tags()
         .flat_map(|tag| {
             ["ChannelMapSet", "HTSatChanMapSet"]
                 .into_iter()
                 .filter_map(|name| xml::attribute(tag, name))
         })
-        .flat_map(|map| map.split(';'))
-        .filter_map(|entry| entry.split_once(':'))
-        .filter_map(|(id, channels)| Some((id, Role::from_channels(channels)?)))
+        .map(|map| {
+            map.split(';')
+                .filter_map(|entry| entry.split_once(':'))
+                .collect()
+        })
+        .collect();
+    let roles: HashMap<&str, Role> = sets
+        .iter()
+        .flatten()
+        .filter_map(|(id, channels)| Some((*id, Role::from_channels(channels)?)))
         .collect();
 
-    tags()
+    // In each set, the one speaker that is not hidden is the room; the rest
+    // are bonded to it.
+    let hidden: HashSet<&str> = tags()
+        .filter(|tag| xml::attribute(tag, "Invisible") == Some("1"))
+        .filter_map(|tag| xml::attribute(tag, "UUID"))
+        .collect();
+    let mut owners: HashMap<&str, &str> = HashMap::new();
+    for set in &sets {
+        let Some((owner, _)) = set.iter().find(|(id, _)| !hidden.contains(id)) else {
+            continue;
+        };
+        for (id, _) in set.iter().filter(|(id, _)| id != owner) {
+            owners.insert(id, owner);
+        }
+    }
+
+    let mut nodes: Vec<NetworkNode> = tags()
         .filter_map(|tag| {
             // Attribute values were escaped a second time within the document.
             let text = |name| xml::attribute(tag, name).map(xml::unescape);
@@ -169,6 +220,9 @@ pub fn nodes(zone_group_state: &str) -> Vec<NetworkNode> {
             let id = text("UUID")?;
             Some(NetworkNode {
                 role: roles.get(id.as_str()).copied(),
+                bonded_to: owners
+                    .get(id.as_str())
+                    .map(|owner| SpeakerId((*owner).to_owned())),
                 id: SpeakerId(id),
                 room: text("ZoneName").unwrap_or_default(),
                 model: None,
@@ -180,6 +234,7 @@ pub fn nodes(zone_group_state: &str) -> Vec<NetworkNode> {
                 wired: flag("EthLink"),
                 frequency_mhz: text("ChannelFreq").and_then(|frequency| frequency.parse().ok()),
                 bonded: flag("Invisible"),
+                missing: false,
                 battery: text("MoreInfo").as_deref().and_then(Battery::parse),
                 generation: text("SWGen")
                     .filter(|generation| !generation.is_empty())
@@ -188,7 +243,38 @@ pub fn nodes(zone_group_state: &str) -> Vec<NetworkNode> {
                 airplay: flag("AirPlayEnabled"),
             })
         })
-        .collect()
+        .collect();
+
+    // A channel map can name a speaker that has no entry of its own: the
+    // household knows it belongs to the room, but it is not answering. It is
+    // kept, marked as missing, so the room is shown as it was set up.
+    let absent: Vec<NetworkNode> = owners
+        .iter()
+        .filter(|(id, _)| !nodes.iter().any(|node| node.id.0 == **id))
+        .map(|(id, owner)| NetworkNode {
+            id: SpeakerId((*id).to_owned()),
+            room: nodes
+                .iter()
+                .find(|node| node.id.0 == *owner)
+                .map(|node| node.room.clone())
+                .unwrap_or_default(),
+            model: None,
+            ip: None,
+            software: None,
+            wired: false,
+            frequency_mhz: None,
+            bonded: true,
+            bonded_to: Some(SpeakerId((*owner).to_owned())),
+            missing: true,
+            role: roles.get(id).copied(),
+            battery: None,
+            generation: None,
+            microphone: false,
+            airplay: false,
+        })
+        .collect();
+    nodes.extend(absent);
+    nodes
 }
 
 /// What a speaker says about itself in its device description.
@@ -244,9 +330,30 @@ fn host(url: &str) -> Option<&str> {
 }
 
 /// Orders speakers for display: by room, each room's own speaker before the
-/// ones bonded to it.
+/// ones bonded to it, which follow in a fixed order of roles.
+///
+/// A bonded speaker is filed under the room it is bonded to even when it has
+/// a name of its own, as a subwoofer often does.
 pub fn sort(nodes: &mut [NetworkNode]) {
-    nodes.sort_by_cached_key(|node| (node.room.to_lowercase(), node.bonded, node.id.clone()));
+    let rooms: HashMap<SpeakerId, String> = nodes
+        .iter()
+        .map(|node| (node.id.clone(), node.room.to_lowercase()))
+        .collect();
+
+    nodes.sort_by_cached_key(|node| {
+        let owner = node.bonded_to.as_ref().unwrap_or(&node.id);
+        let room = rooms
+            .get(owner)
+            .cloned()
+            .unwrap_or_else(|| node.room.to_lowercase());
+        (
+            room,
+            owner.clone(),
+            node.bonded_to.is_some(),
+            node.role.map(|role| role as u8),
+            node.id.clone(),
+        )
+    });
 }
 
 #[cfg(test)]
@@ -266,7 +373,7 @@ mod tests {
         "Location=&quot;http://192.168.1.21:1400/xml/device_description.xml&quot; ",
         "EthLink=&quot;0&quot; ChannelFreq=&quot;5200&quot; Invisible=&quot;1&quot;/&gt;",
         "&lt;ZoneGroupMember UUID=&quot;RINCON_C&quot; ZoneName=&quot;Lounge&quot; AirPlayEnabled=&quot;1&quot; ",
-        "HTSatChanMapSet=&quot;RINCON_C:LF,RF;RINCON_D:SW;RINCON_E:LR,LTR;RINCON_F:RR,RTR&quot;&gt;",
+        "HTSatChanMapSet=&quot;RINCON_C:LF,RF;RINCON_D:SW&quot;&gt;",
         "&lt;Satellite UUID=&quot;RINCON_D&quot; Invisible=&quot;1&quot; ZoneName=&quot;Lounge&quot;/&gt;",
         "&lt;/ZoneGroupMember&gt;&lt;/ZoneGroup&gt;&lt;/ZoneGroups&gt;&lt;/ZoneGroupState&gt;",
         "</ZoneGroupState>",
@@ -312,6 +419,11 @@ mod tests {
             panic!("expected four speakers");
         };
 
+        assert_eq!(left.bonded_to, None);
+        assert_eq!(right.bonded_to, Some(SpeakerId("RINCON_A".into())));
+        assert_eq!(sub.bonded_to, Some(SpeakerId("RINCON_C".into())));
+        assert_eq!(soundbar.bonded_to, None);
+
         assert_eq!(left.role, Some(Role::Left));
         assert_eq!(right.role, Some(Role::Right));
         // The soundbar carries both front channels, which is not a role.
@@ -330,6 +442,31 @@ mod tests {
         assert_eq!(left.generation.as_deref(), Some("S2"));
         assert!(left.microphone && !right.microphone);
         assert!(soundbar.airplay && !left.airplay);
+    }
+
+    #[test]
+    fn a_speaker_named_only_in_a_channel_map_is_kept_as_missing() {
+        let response = concat!(
+            "<ZoneGroupState>&lt;ZoneGroupState&gt;",
+            "&lt;ZoneGroupMember UUID=&quot;RINCON_L&quot; ZoneName=&quot;Dining&quot; ",
+            "ChannelMapSet=&quot;RINCON_L:LF,LF;RINCON_R:RF,RF;RINCON_S:SW,SW&quot;/&gt;",
+            "&lt;ZoneGroupMember UUID=&quot;RINCON_R&quot; ZoneName=&quot;Dining&quot; Invisible=&quot;1&quot; ",
+            "ChannelMapSet=&quot;RINCON_L:LF,LF;RINCON_R:RF,RF;RINCON_S:SW,SW&quot;/&gt;",
+            "&lt;/ZoneGroupState&gt;</ZoneGroupState>",
+        );
+        let nodes = nodes(response);
+        assert_eq!(nodes.len(), 3);
+
+        let sub = nodes
+            .iter()
+            .find(|node| node.id.0 == "RINCON_S")
+            .expect("the sub is listed");
+        assert!(sub.missing && sub.bonded);
+        assert_eq!(sub.role, Some(Role::Sub));
+        assert_eq!(sub.bonded_to, Some(SpeakerId("RINCON_L".into())));
+        assert_eq!(sub.room, "Dining");
+        assert_eq!(sub.link(), "Not on the network");
+        assert!(nodes.iter().filter(|node| node.missing).count() == 1);
     }
 
     #[test]
@@ -382,7 +519,9 @@ mod tests {
         let mut nodes = nodes(RESPONSE);
         sort(&mut nodes);
         let order: Vec<&str> = nodes.iter().map(|node| node.id.0.as_str()).collect();
-        assert_eq!(order, ["RINCON_B", "RINCON_C", "RINCON_D", "RINCON_A"]);
+        // B is the right-hand speaker of A's pair, so it follows A although
+        // its own room name ("Kitchen") would sort first.
+        assert_eq!(order, ["RINCON_C", "RINCON_D", "RINCON_A", "RINCON_B"]);
     }
 
     #[test]

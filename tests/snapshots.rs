@@ -23,7 +23,7 @@ use sonibar::assets::AppAssets;
 use sonibar::household::Household;
 use sonibar::media::{Library, MediaItem};
 use sonibar::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
-use sonibar::network::{DeviceDetails, NetworkNode};
+use sonibar::network::{DeviceDetails, NetworkNode, Role};
 use sonibar::settings::{Appearance, Backdrop, Settings};
 use sonibar::theme::{THEMES, ThemeId};
 use sonibar::ui::{self, PopoverView};
@@ -53,6 +53,7 @@ fn main() {
             (theme, page("media", Click::Media)),
             (theme, page("network", Click::Network)),
             (theme, page("network-details", Click::Node("E"))),
+            (theme, page("network-map-details", Click::MapNode("E"))),
         ]);
     }
     shots.extend([
@@ -73,8 +74,10 @@ enum Click {
     Settings,
     Media,
     Network,
-    /// The network page, with this speaker's details opened.
+    /// The network page's list, with this speaker's details opened.
     Node(&'static str),
+    /// The network page's map, with this speaker picked out.
+    MapNode(&'static str),
 }
 
 /// The one thing checked here, because only real pixels can show it: with no
@@ -159,6 +162,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         Appearance::install(settings, None, cx);
     });
 
+    let settle = matches!(state.click, Some(Click::Network | Click::MapNode(_)));
     let (window, _) = cx
         .update(|cx| {
             let (household, _log) = Household::fixture(state.connection, state.rooms, cx);
@@ -204,13 +208,24 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             Some(Click::Network) => window.click("network", cx),
             Some(Click::Node(id)) => {
                 window.click("network", cx);
+                window.click("network-view-list", cx);
                 window.click(format!("node-{id}"), cx);
+            }
+            Some(Click::MapNode(id)) => {
+                window.click("network", cx);
+                window.click(format!("map-node-{id}"), cx);
             }
             None => {}
         }
         window.render_frame(cx);
     })
     .expect("the window is open");
+    if settle {
+        // The map draws itself in over real time; let it finish.
+        std::thread::sleep(std::time::Duration::from_millis(1400));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .expect("the window is open");
+    }
 
     cx.capture_screenshot(window)
         .expect("offscreen rendering is available")
@@ -355,6 +370,8 @@ fn sample_network() -> Vec<NetworkNode> {
             wired,
             frequency_mhz: Some(frequency),
             bonded,
+            bonded_to: None,
+            missing: false,
             role: None,
             battery: None,
             generation: Some("S2".to_owned()),
@@ -364,11 +381,52 @@ fn sample_network() -> Vec<NetworkNode> {
     let mut nodes = vec![
         node("A", "Bathroom", "Sonos One", 21, false, 2437, false),
         node("B", "Bedroom", "Sonos Era 100", 22, false, 2437, false),
-        node("C", "Dining Room", "Sonos Play:5", 23, true, 2437, false),
-        node("D", "Kitchen", "Sonos Play:1", 24, false, 2437, false),
-        node("D2", "Kitchen", "Sonos Play:1", 25, false, 2437, true),
+        NetworkNode {
+            role: Some(Role::Left),
+            ..node("C", "Dining Room", "Sonos Play:5", 23, true, 2437, false)
+        },
+        NetworkNode {
+            bonded_to: Some(SpeakerId("C".into())),
+            role: Some(Role::Right),
+            ..node("C2", "Dining Room", "Sonos Play:5", 32, false, 2437, true)
+        },
+        // Set up as part of the room, but switched off.
+        NetworkNode {
+            bonded_to: Some(SpeakerId("C".into())),
+            role: Some(Role::Sub),
+            missing: true,
+            model: None,
+            ip: None,
+            software: None,
+            frequency_mhz: None,
+            ..node("C3", "Dining Room", "", 0, false, 0, true)
+        },
+        NetworkNode {
+            role: Some(Role::Left),
+            ..node("D", "Kitchen", "Sonos Play:1", 24, false, 2437, false)
+        },
+        NetworkNode {
+            bonded_to: Some(SpeakerId("D".into())),
+            role: Some(Role::Right),
+            ..node("D2", "Kitchen", "Sonos Play:1", 25, false, 2437, true)
+        },
         node("E", "A Living Room", "Sonos Arc", 26, true, 2437, false),
-        node("E2", "Living Room", "Sonos Sub", 27, false, 5200, true),
+        NetworkNode {
+            bonded_to: Some(SpeakerId("E".into())),
+            role: Some(Role::Sub),
+            ..node("E2", "Sub", "Sonos Sub", 27, false, 5200, true)
+        },
+        NetworkNode {
+            bonded_to: Some(SpeakerId("E".into())),
+            role: Some(Role::SurroundLeft),
+            ..node("E3", "Living Room", "Sonos One", 30, false, 5200, true)
+        },
+        NetworkNode {
+            bonded_to: Some(SpeakerId("E".into())),
+            role: Some(Role::SurroundRight),
+            ..node("E4", "Living Room", "Sonos One", 31, false, 5200, true)
+        },
+        node("F", "Office", "Sonos Move", 29, false, 2412, false),
         node("G", "Record Player", "Sonos Port", 28, true, 2437, false),
     ];
     sonibar::network::sort(&mut nodes);
@@ -407,7 +465,7 @@ fn page(name: &'static str, click: Click) -> State {
     State {
         name,
         click: Some(click),
-        extra_height: 0.0,
+        extra_height: 400.0,
         ..rooms()
     }
 }
