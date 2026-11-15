@@ -8,6 +8,8 @@ Pull requests, pushes to `main`, and release tags run a RustSec audit of `Cargo.
 
 Two advisories are ignored, in `.cargo/audit.toml`: RUSTSEC-2026-0194 and RUSTSEC-2026-0195, both denial of service from crafted XML in `quick-xml` 0.31.0. It comes in through `sonos-sdk` 0.9.0, the latest release, which uses it to parse what speakers send. The fix is in `quick-xml` 0.41, whose API differs, so the upgrade has to be made in `sonos-sdk` and cannot be forced from this repository. The XML comes only from devices on the local network, and the worst outcome is Sonibar using a lot of memory or CPU. The ignore covers only those two advisories and is to be removed when `sonos-sdk` moves to a fixed `quick-xml`; check for that whenever `sonos-sdk` is updated.
 
+The checks can also be started by hand from the Actions tab (**Run workflow** on the CI workflow), which is useful when a push touched only files CI ignores. A manual run does the audit and the check matrix; the release jobs still run only for a tag.
+
 Every release must pass formatting, compilation, Clippy and the tests on Linux, macOS and Windows. Run the local equivalents in `AGENTS.md`, including the audit, then confirm the final commit's CI results before tagging. Every release build depends on the audit job, so a failed audit prevents publication.
 
 The tag version must match the version in `Cargo.toml` and have a non-empty `docs/releases/<version>.md`. The GitHub Release uses that file's first heading as its title and its contents as the release notes. After publication, check the assets and the Homebrew job.
