@@ -1,24 +1,43 @@
 # AGENTS.md
 
+Sonibar is a menu bar / system tray app for controlling Sonos speakers on macOS, Windows and Linux. It is one Rust package built on GPUI Kit, with `sonos-sdk` for the speakers. There is no main window: a tray icon opens a popover.
+
+Start with `docs/development/architecture.md` for how it fits together and `docs/development/local-development.md` for building and testing.
+
 ## Tooling
 
 - Before finishing code changes, run the same local pass as the CI check job from the repo root: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test`.
 - For dependency changes and every release, audit the lockfile with `cargo audit --file Cargo.lock`. Use cargo-audit 0.22.2 to match CI and fetch current advisory data. Audit service or network failures are failed checks, not clean results. Review and report advisory warnings as well as vulnerabilities; do not add ignores just to publish. The two that exist are in `.cargo/audit.toml`, each with its reason and the condition for removing it; when updating `sonos-sdk`, check whether they still apply.
 - If a required dependency or check command fails because the sandbox blocks registry or network access, rerun the same command with network approval instead of retrying in the sandbox.
-- To review the UI without clicking through it, render it to PNG files: `SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots`.
+- To see the UI without clicking through it, render it to PNG files and look at them: `SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots`. Do this after any visual change. The offscreen renderer has no alpha channel and no blur, so it shows layout and colour but not the real glass.
+- `cargo build` and `cargo test` do not rebuild the macOS bundle. To try a change in the real app, run `./scripts/bundle-macos.sh` and open `target/release/Sonibar.app`.
+- Only macOS has been built and run locally. Treat Windows and Linux code as unverified until CI has compiled it.
 
 ## Non-obvious rules
 
-- Sonibar is unofficial. Keep the statement that it is not affiliated with Sonos, Inc. in the README, the Settings page, and the macOS bundle. Do not add the Sonos logo.
-- Every blocking network call to a speaker belongs on the worker thread in `src/sonos.rs`. The UI sends it commands and never waits on a speaker.
-- Colours are derived from a theme's six in `src/ui/glass.rs`. Do not hard-code a colour in a view; add to `Glass` instead. A test checks text contrast for every theme on every background level.
-- UI tests must not reach the network or the system: `Household::fixture` downloads nothing, and `Appearance::install` with no path neither saves settings nor registers a login item.
-- GPUI Kit's `Root` paints an opaque background. Windows that should be see-through are opened with `ui::open_window`, not `gpui_kit::open_window`.
+- **Sonibar is unofficial.** Keep the statement that it is not affiliated with Sonos, Inc. in the README, the Settings page and the macOS bundle. Do not add the Sonos logo.
+- **Do not change real speakers without being asked.** Running the app reads from every speaker on the network, which is fine. Playing, pausing, changing volume or regrouping affects a real household: check with Russ first, and prefer the UI tests.
+- **Speakers are only ever called from the worker thread.** Every blocking network call belongs in `src/sonos.rs`. The UI sends it `Command`s and never waits on a speaker. `Household` updates optimistically; the worker's next `Update` corrects it.
+- **A room is identified by its coordinator's speaker ID**, not its Sonos group ID, which changes every time rooms are regrouped.
+- **Bonded speakers are not rooms.** The second of a stereo pair, surrounds and subs are marked `Invisible` in the topology and tied to their room through its channel map (`src/network.rs`). They must not be offered for grouping or given their own volume.
+- **The group slider sets every speaker to the same level.** This is deliberate, and differs from Sonos's relative group volume. See `Command::SetVolume` in `src/sonos.rs`.
+- **Colours come from `Glass`.** Everything is derived in `src/ui/glass.rs` from a theme's six colours in `src/theme.rs`. Do not hard-code a colour in a view; add to `Glass`. Tests check text contrast for every theme on every background level.
+- **Open see-through windows with `ui::open_window`**, not `gpui_kit::open_window`. GPUI Kit's `Root` paints an opaque background that hides the desktop behind the glass.
+- **UI tests must not reach the network or the system.** `Household::fixture` downloads nothing, and `Appearance::install` with no path neither saves settings nor registers a login item. Keep new side effects behind the same switches.
+- **Clickable elements need an ID and `.test_support()`** so UI tests can find and click them; see `glass::icon_button`.
+- **Icons are embedded, not loaded.** Add an SVG under `assets/icons/` or `assets/speakers/` and a line to the list in `src/assets.rs`.
+- **`site/` is the project's web page.** `site/theme.css` and `site/theme.js` are generated by `cargo run --example site-styles` and are not committed; do not hand-edit them.
+
+## Source control
+
+- Stage files by name. Other work may be in progress in the same checkout, so `git add -A` can sweep in changes that are not yours.
+- Commit only when asked. Do not push, tag or create a release unless Russ asks.
 
 ## Documentation
 
+- The README is for people using Sonibar: what it does, installing it, and fixing common problems. Keep developer detail out of it and in `docs/development/`.
+- Keep `docs/guides/usage.md` in step with what the popover does, `docs/development/architecture.md` with how the code is laid out, and `docs/development/deployments.md` with the workflows. Update `docs/README.md` when a new doc lands.
 - Add user-visible changes that affect shipped behaviour or documented workflows to `docs/releases/unreleased.md`.
 - Do not bump the version in `Cargo.toml`, edit `Cargo.lock` just for a version change, or create a numbered `docs/releases/<version>.md` unless Russ explicitly asks to prep a release.
 - When Russ asks to prep a release, choose a short human-readable release name, move the relevant `unreleased.md` notes into `docs/releases/<version>.md` using that name in the title and intro, then bump `Cargo.toml` and let Cargo update `Cargo.lock` in the same change.
 - Before tagging a release, run all the checks above, even for a small release, plus the audit. Confirm the final commit passes the CI matrix and the audit job before pushing its tag. The release workflow publishes the checked-in release title and notes. Verify the published assets and the Homebrew job after the tag finishes.
-- Keep `README.md` and `docs/development/deployments.md` in sync with the code and workflows they describe.

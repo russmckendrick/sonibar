@@ -2,251 +2,162 @@
   <img src="assets/logo.png" width="128" height="128" alt="Sonibar logo">
 </p>
 
-# Sonibar
+<h1 align="center">Sonibar</h1>
 
-Controls for your Sonos speakers in the menu bar (macOS) or system tray
-(Windows, Linux). There is no main window and no Dock or taskbar entry: click
-the icon and a glass popover lists every room with play/pause, skip, volume,
-mute and grouping, in a choice of colour themes.
+<p align="center">
+  Your Sonos speakers, one click away in the menu bar.
+</p>
 
-Written in Rust with [GPUI Kit](https://gpui-kit.com). Speakers are found and
-controlled over the local network with [`sonos-sdk`](https://crates.io/crates/sonos-sdk);
-no account or cloud API is involved.
+<p align="center">
+  <img src="docs/images/sonibar-light.webp" alt="Sonibar's popover: the room list with a group opened, the network map, and the media page" width="900">
+</p>
+
+Sonibar lives in the menu bar on macOS and in the system tray on Windows and
+Linux. There is no window to keep open and nothing in the Dock: click the icon,
+and every room is there to play, pause, skip, turn up or group.
+
+It talks to your speakers directly over your own network. There is no account
+to sign in to, and nothing leaves your home.
 
 > [!IMPORTANT]
 > **Sonibar is an unofficial, independent project. It is not affiliated with,
 > endorsed by, sponsored by, or in any way officially connected to Sonos, Inc.**
 > See [Disclaimer](#disclaimer).
 
-## Using it
+## What it does
 
-| Action | Result |
-| --- | --- |
-| Left-click the icon | Show or hide the popover |
-| Right-click the icon | Menu with **Quit Sonibar** |
-| Click outside the popover, or press <kbd>Esc</kbd> | Hide the popover |
-| Link button on a room | Choose which rooms play together with it |
-| An idle room's name | Open its full controls (skip, mute) |
-| A group's name | Show the speakers in it, each with its own volume |
-| Refresh button in the popover header | Search the network for speakers again |
-| Playlist button in the popover header | Media: favourites, playlists and line-in sources |
-| Wi-Fi button in the popover header | Network: every speaker and how it is connected |
-| Gear button in the popover header | Settings: theme, background, quit |
+- **Every room at a glance.** Whatever is playing sits at the top with its
+  artwork; idle rooms take one line each, with volume and a play button.
+- **Volume the way you want it.** One slider brings a whole group to the same
+  level. Open the group to set each speaker on its own.
+- **Grouping.** Tick the rooms that should play together; untick to send one
+  back on its own.
+- **Your favourites.** Start any Sonos favourite, saved playlist or line-in
+  source in the room you choose.
+- **A map of your system.** See every speaker, how it is connected, what is
+  bonded to what, and what is playing where. Click any speaker for its details.
+- **Twelve themes.** A neutral one that follows your system's light or dark
+  mode, and eleven borrowed from popular code editors, all on a glass
+  background that lets your desktop show through as much as you like.
 
-Each entry is one room, or one group of rooms playing in sync. Whatever is
-playing is listed first as a full card with its artwork; idle rooms take a
-single row with a volume slider and a play button. The volume slider and mute
-button act on the whole group. Speakers bonded into a single room (a stereo pair, a
-soundbar with surrounds) appear as that one room.
+<p align="center">
+  <img src="docs/images/sonibar-dark.webp" alt="Sonibar in a dark theme: a group opened in the room list, the network map, and the settings page" width="900">
+</p>
 
-### Inside a group
+## Install
 
-Click a group's name to open it up. Beneath the group's own volume slider it
-lists each speaker in the group with a slider and mute button of its own, so
-one room can be turned down without touching the others, and a button to take
-that speaker out of the group. The group's slider sets every speaker in it to
-the same level, which is the way to even them out; the speakers' own sliders
-are for setting them apart again. Click the name again to close it.
-
-### Grouping rooms
-
-Click the link button on a room's card to open its group editor, which lists
-every other room. Tick a room to have it play in sync with this one; untick it
-to send it back to playing on its own. Speakers take a second or so to agree on
-a new grouping, and the room shows a spinner until they have.
-
-### Media
-
-The Media page lists what your Sonos system has saved: **favourites**, **Sonos
-playlists**, and the **line-in** socket of any speaker that has one. Pick the
-room to play in at the top, then click an item. A single stream replaces what
-the room is playing; an album or playlist is added to the room's queue after
-the current track, and playback jumps to it.
-
-Sonibar cannot browse a streaming service's full catalogue. That needs the
-service's own API and your sign-in to it, which speakers do not share. Anything
-you save from a service as a Sonos favourite does appear.
-
-A room playing from a line-in shows a record, which turns while it plays.
-
-### Network
-
-The Network page opens on a **map** of the household. Each room is a card,
-joined to your network by a solid line if it has an Ethernet link or a dashed
-one if it is wireless. A room made of several speakers shows them inside its
-card: the left and right of a stereo pair side by side, likewise a pair of
-surrounds, with a soundbar above and a subwoofer beneath. A speaker the room is
-set up with but which is not answering (switched off, say) is drawn as a dashed
-outline marked *Not on the network*. Rooms playing together carry a tag saying
-so, and pulses run along the links to whatever is playing.
-Click a speaker to open a page of its own, with everything it reports grouped
-under Network, Speaker, Software and Features. Click a room's name to see every
-speaker in that room on one page. Back returns to the map. **Copy as Mermaid** puts the
-same diagram on the clipboard as [Mermaid](https://mermaid.js.org) text, ready
-to paste into Obsidian, GitHub or any other Mermaid renderer.
-
-The map shows what the household reports. It does not show which wireless
-speaker relays through which, because speakers do not say.
-
-Switch to **List** for the same speakers as a list, including ones bonded into another
-speaker's room (stereo pairs, surrounds, subs) and network extenders: model, IP
-address, software version, whether it has an Ethernet link, and the radio band
-and channel it is on. Click a speaker for the rest: its role in a stereo pair
-or home theatre, battery level, MAC address, serial number, Sonos version,
-hardware revision and whether AirPlay and its microphone are on. The refresh
-button searches the network for speakers again.
-
-### Themes
-
-Settings offers a neutral **System** theme, which follows the operating
-system's light or dark mode, and eleven themes borrowed from code editors:
-Catppuccin (Latte, Mocha), Dracula, Gruvbox (Dark, Light), Nord, One Dark,
-Rosé Pine, Solarized (Dark, Light) and Tokyo Night.
-
-**Background** sets how much of the desktop shows through, in any theme:
-*Clear* lets its colours and shapes through a light tint, *Frosted* leaves only
-a hint of its colour for steadier contrast, and *Solid* shows none of it.
-
-Your choices are saved to `config.toml` in the platform's configuration
-directory (`~/Library/Application Support/sonibar/` on macOS,
-`%APPDATA%\sonibar\` on Windows, `~/.config/sonibar/` on Linux):
-
-```toml
-theme = "tokyo-night"
-backdrop = "clear"
-start_at_login = true
-```
-
-**Start at login** opens Sonibar when you log in. It registers a Launch Agent
-on macOS (`~/Library/LaunchAgents/Sonibar.plist`), a value under the current
-user's `Run` registry key on Windows, and an autostart entry on Linux
-(`~/.config/autostart/`); none needs administrator rights. It points at
-wherever Sonibar is running from when you switch it on, and is refreshed each
-time Sonibar starts, so move the app first and then launch it once.
-
-## Building
-
-Requires Rust 1.98 or newer.
-
-```bash
-cargo run --release
-```
+Sonibar has not had its first release yet. Until it has, it can be
+[built from source](docs/development/local-development.md). Once releases are
+published they will be on the [Releases page](../../releases), and installing
+will look like this:
 
 ### macOS
 
-To get a proper app bundle (no Dock icon from the first frame, and the
-local-network permission prompt macOS requires):
+With [Homebrew](https://brew.sh):
 
 ```bash
-./scripts/bundle-macos.sh
+brew install --cask russmckendrick/tap/sonibar
 ```
 
-This writes `target/release/Sonibar.app`, ad-hoc signed for use on the Mac that
-built it. To wrap it in a disk image:
+Or download `sonibar-macos-arm64.dmg`, open it, and drag Sonibar to
+Applications. It needs a Mac with Apple silicon.
 
-```bash
-./scripts/package-macos.sh target/release/Sonibar.app Sonibar.dmg
-```
+The first time it runs, macOS asks whether Sonibar may find devices on your
+local network. Say yes: that is how it finds your speakers.
 
-Distributing it to others needs a Developer ID signature and notarisation,
-which both scripts do when given the credentials; the release pipeline uses
-them that way. See [docs/development/deployments.md](docs/development/deployments.md).
+### Windows
+
+Download `sonibar-windows-amd64.exe` and run it. Sonibar appears in the system
+tray, which may be behind the **^** arrow at first.
 
 ### Linux
 
-Install the libraries GPUI needs (Vulkan, Wayland/X11, fontconfig, xkbcommon);
-on Debian/Ubuntu:
+Download `sonibar-linux-amd64` or `sonibar-linux-arm64`, make it executable,
+and run it:
 
 ```bash
-sudo apt install libvulkan1 libwayland-dev libxkbcommon-x11-dev libfontconfig-dev libxcb1-dev libx11-xcb-dev
+chmod +x sonibar-linux-amd64
 ```
 
-The tray icon uses the StatusNotifierItem protocol. KDE supports it natively;
-GNOME needs the *AppIndicator and KStatusNotifierItem Support* extension.
-
-## Platform notes
-
-- **macOS** — the popover opens directly under the menu bar icon, over a blur
-  of whatever is behind it.
-- **Windows** — the popover opens above the tray icon, on whichever monitor the
-  taskbar is on.
-- **Linux, X11** — the popover opens at the click position reported by the tray.
-- **Linux, Wayland** — applications are not told where the tray icon is and
-  cannot position their own windows, so the compositor decides where the
-  popover appears.
-- **Linux generally** — many compositors do not blur behind windows, so the
-  popover is drawn nearly opaque there to stay readable.
-
-## How it works
-
-```text
-tray icon ──click──▶ Shell ──opens──▶ PopoverView ──observes──▶ Household
-                                           │                        ▲
-                                        commands                 updates
-                                           ▼                        │
-                                      Sonos worker thread ◀──UPnP events── speakers
+```bash
+./sonibar-linux-amd64
 ```
 
-| Module | Responsibility |
+The tray icon needs a desktop that shows them. KDE does. GNOME needs the
+*AppIndicator and KStatusNotifierItem Support* extension.
+
+## Using it
+
+| Do this | To |
 | --- | --- |
-| `tray/` | The tray icon: `tray-icon` on macOS/Windows, `ksni` on Linux. The icon itself is drawn in code. |
-| `shell.rs` | Opens and closes the popover window in response to tray events. |
-| `placement.rs` | Decides where the popover goes on screen. |
-| `ui/` | The popover's views (rooms, settings), and the glass styling they are built from. |
-| `theme.rs` | The colour themes: six colours each, from which everything else is derived. |
-| `settings.rs` | The user's choices and the file they are saved in. |
-| `assets.rs` | The embedded icons. |
-| `household.rs` | UI-side state, updated optimistically and corrected by the worker. |
-| `sonos.rs` | A worker thread owning all blocking network calls to the speakers. |
-| `media.rs` | Favourites, playlists and line-in sources, read from a speaker's listing. |
-| `network.rs` | Each speaker's network details, read from the household topology. |
-| `diagram.rs` | The network map's layout, and the same map as Mermaid text. |
-| `xml.rs` | The little XML reading the two modules above need. |
-| `http.rs` | Plain HTTP for artwork, and for the UPnP calls `sonos-sdk` does not expose. |
-| `model.rs` | Plain data shared by the above. |
-| `lib.rs` / `main.rs` | Application start-up; the binary is a thin wrapper so tests can use the library. |
+| Click the icon | Show or hide Sonibar |
+| Right-click the icon | Quit |
+| Click away, or press <kbd>Esc</kbd> | Hide it |
+| Click a room's name | Open its full controls, or a group's speakers |
+| Click the link button on a room | Choose which rooms play with it |
 
-`sonos-sdk` is synchronous, so every network call happens on the worker thread
-and the UI thread never waits on a speaker. Speakers push changes over UPnP
-event subscriptions; while the popover is open, values are also re-read every
-ten seconds in case those events cannot reach this machine (a firewall blocking
-inbound connections, for example).
+The four buttons at the top search for speakers again, and open **Media**,
+**Network** and **Settings**.
 
-## Development
+The [usage guide](docs/guides/usage.md) covers each page in detail.
 
-```bash
-cargo test                     # unit tests and headless UI tests
-cargo clippy --all-targets
-SONIBAR_SHOW=1 cargo run       # open the popover on launch
-RUST_LOG=sonibar=debug cargo run
-```
+## Settings
 
-To review the UI without clicking through it, render the popover in every
-theme, and its other pages, to PNG files:
+- **Theme.** Pick one and it applies straight away.
+- **Background.** *Clear* shows your desktop through a light tint, *Frosted*
+  leaves a hint of it, and *Solid* shows none.
+- **Start at login.** Opens Sonibar whenever you log in.
 
-```bash
-SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots
-```
+## If something is not working
 
-The logo lives in `assets/logo.svg` (app icon) and `assets/icons/sonibar.svg`
-(the single-colour mark used in the popover; the tray icon draws the same shape
-in code). After changing the logo, regenerate the raster icons on macOS with:
+**No speakers found.** Sonibar and your speakers must be on the same network.
+On macOS, check that Sonibar is allowed under System Settings → Privacy &
+Security → Local Network. A VPN or a guest Wi-Fi network will often hide
+speakers. Then use the refresh button to search again.
 
-```bash
-./scripts/make-icons.sh
-```
+**Changes made elsewhere take a while to show.** Speakers tell Sonibar about
+changes as they happen, but a firewall can block those messages. Sonibar also
+re-reads everything every ten seconds while it is open.
+
+**I can't browse Spotify or Apple Music.** Sonibar shows what your Sonos system
+has saved, not a streaming service's whole catalogue. Save an album, playlist
+or station as a Sonos favourite in the Sonos app and it will appear under
+Media.
+
+**A speaker shows as "Not on the network".** Its room is set up to include it,
+but it is not answering. It is usually switched off or unplugged.
+
+**The text is hard to read over my wallpaper.** Switch Background to *Frosted*
+or *Solid* in Settings.
+
+**No tray icon on Linux.** See the note under [Linux](#linux).
+
+## Privacy
+
+Sonibar talks only to the speakers on your network, and fetches album artwork
+from the addresses they supply. It has no account, no analytics, and sends
+nothing about you anywhere.
+
+## For developers
+
+Sonibar is written in Rust with [GPUI Kit](https://gpui-kit.com) and
+[`sonos-sdk`](https://crates.io/crates/sonos-sdk).
+
+- [Building and testing](docs/development/local-development.md)
+- [How it is put together](docs/development/architecture.md)
+- [Releases and deployment](docs/development/deployments.md)
+- [Notes for AI coding agents](AGENTS.md)
 
 ## Credits
 
-Interface icons are from [Phosphor](https://phosphoricons.com) (MIT; see
-`assets/icons/LICENSE-PHOSPHOR`). The Sonibar mark is this project's own.
+Interface icons are from [Phosphor](https://phosphoricons.com) (MIT). The
+Sonibar mark is this project's own.
 
 The drawings of speaker models are from
 [custom-brand-icons](https://github.com/elax46/custom-brand-icons) by elax46
-and contributors (MIT; see `assets/speakers/LICENSE-CUSTOM-BRAND-ICONS`). They
-are community-made illustrations, not artwork supplied by Sonos; some include
-the Sonos wordmark as it appears on the product. The product designs and that
-wordmark belong to Sonos, Inc.
+and contributors (MIT). They are community-made illustrations, not artwork
+supplied by Sonos; some include the Sonos wordmark as it appears on the
+product. The product designs and that wordmark belong to Sonos, Inc.
 
 The named themes use the colour palettes published by their authors:
 [Catppuccin](https://github.com/catppuccin/catppuccin),
@@ -256,9 +167,7 @@ The named themes use the colour palettes published by their authors:
 [One Dark](https://github.com/atom/one-dark-syntax),
 [Rosé Pine](https://rosepinetheme.com),
 [Solarized](https://ethanschoonover.com/solarized/) and
-[Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme). Solarized
-Light uses a darker text colour than the original so that it stays readable on
-translucent panels.
+[Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme).
 
 ## Disclaimer
 
@@ -270,11 +179,10 @@ to Sonos, Inc.** or any of its subsidiaries or affiliates.
 of Sonos, Inc. They are used here only to say what this software works with.
 The Sonibar name and logo are this project's own and are not Sonos marks.
 
-Sonibar talks to speakers on your own network using the local UPnP control
+Sonibar talks to speakers on your own network using the local control
 interface they expose. That interface is not a documented, supported API: a
-speaker firmware update could change or remove it, and stop Sonibar working,
-at any time. Sonibar does not use Sonos's cloud services and does not collect
-or send any data off your network.
+speaker software update could change or remove it, and stop Sonibar working,
+at any time.
 
 The software is provided "as is", without warranty of any kind. You use it at
 your own risk.
