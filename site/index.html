@@ -168,6 +168,16 @@ div.art.idle { font-size: 34px; color: var(--text-dim); }
 .titles-btn { border-radius: 10px; cursor: pointer; }
 .titles-btn:hover { background: var(--control); }
 
+/* the speakers in a group */
+.members { display: flex; flex-direction: column; padding-top: 4px; border-top: 1px solid var(--divider); }
+.members .cap { padding-top: 4px; font-size: 11px; color: var(--text-faint); }
+.mrow { display: flex; align-items: center; gap: 6px; height: 34px; }
+.mrow > .i { font-size: 20px; color: var(--text-dim); }
+.mrow .mn { flex: none; width: 78px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .slot { display: grid; place-items: center; flex: none; width: 24px; height: 24px; }
+.faint { color: var(--text-faint); }
+input[type="range"].quiet { --fill: var(--text-faint); }
+
 /* group editor */
 .editor { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
 .editor .cap { padding: 0 8px 4px; font-size: 11px; color: var(--text-faint); }
@@ -298,9 +308,9 @@ input[type="range"] {
   flex: 1; min-width: 0; height: 18px; margin: 0; background: none; cursor: pointer;
 }
 .row input[type="range"] { flex: none; width: 92px; }
-input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--v, 50%), var(--control-hover) var(--v, 50%)); }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--fill, var(--accent)) var(--v, 50%), var(--control-hover) var(--v, 50%)); }
 input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--control-hover); }
-input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--fill, var(--accent)); }
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
 input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 70%, var(--accent)), 0 1px 3px rgb(0 0 0 / .25); }
 

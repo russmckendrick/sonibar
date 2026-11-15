@@ -73,6 +73,7 @@ let groups = [
 const ui = {
   page: 'rooms',
   expanded: new Set(),
+  membersOpen: new Set(), // groups opened up to show the speakers in them
   editing: null,
   busy: new Set(),       // speakers part-way through joining or leaving a group
   target: null,          // the room media will play in
@@ -340,9 +341,16 @@ function editor(g) {
 function card(g) {
   const name = esc(displayName(g));
   const text = esc(subtitle(g) || 'Nothing playing');
-  const titles = g.playing
-    ? `<div class="room"><div class="n">${name}</div><div class="s marquee"><span style="animation-delay:-${(seconds() % 16).toFixed(2)}s">${text}</span></div></div>`
-    : `<div class="room titles-btn" role="button" tabindex="0" aria-label="Hide controls for ${name}" data-act="collapse" data-id="${g.id}"><div class="n">${name}</div><div class="s">${text}</div></div>`;
+  const grouped = g.members.length > 1;
+  const open = grouped && ui.membersOpen.has(g.id);
+  const line = g.playing
+    ? `<div class="s marquee"><span style="animation-delay:-${(seconds() % 16).toFixed(2)}s">${text}</span></div>`
+    : `<div class="s">${text}</div>`;
+  // A playing room on its own always shows its controls, so a click has
+  // nothing to change.
+  const titles = g.playing && !grouped
+    ? `<div class="room"><div class="n">${name}</div>${line}</div>`
+    : `<div class="room titles-btn" role="button" tabindex="0" aria-label="${grouped && !open ? 'Show the speakers in' : 'Show less of'} ${name}" data-act="open" data-id="${g.id}"><div class="n">${name}</div>${line}</div>`;
   const volume = volumeOf(g);
   const linked = ui.editing === g.id || g.members.length > 1;
   return `<div class="panel card${g.playing ? ' playing' : ''}">
@@ -356,12 +364,34 @@ function card(g) {
     </div>
     <div class="line tight">
       <button class="ib${g.muted ? ' dim' : ''}" style="--d:28px" aria-label="${g.muted ? 'Unmute' : 'Mute'}" title="${g.muted ? 'Unmute' : 'Mute'}" data-act="mute" data-id="${g.id}">${icon(g.muted ? 'speaker-slash' : 'speaker-high')}</button>
-      <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" aria-label="${name} volume" data-id="${g.id}">
+      <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" class="group${g.muted ? ' quiet' : ''}" aria-label="${name} volume" data-id="${g.id}">
       <span class="vol">${volume}</span>
       <button class="ib ${linked ? 'grouped' : 'dim'}" style="--d:28px" aria-label="Group rooms" title="Group rooms" data-act="edit" data-id="${g.id}">${icon('link-simple')}</button>
     </div>
+    ${open ? members(g) : ''}
     ${ui.editing === g.id ? editor(g) : ''}
   </div>`;
+}
+
+// The speakers in a group, each with a volume of its own. The slider above
+// sets the whole group's volume and moves these with it; these set one
+// speaker's without touching the others.
+function members(g) {
+  const rows = g.members.map(id => {
+    const s = speaker(id);
+    const quiet = s.muted || g.muted;
+    // The room the group is built around cannot leave it; the space is kept
+    // so the sliders line up.
+    const leave = id === g.id ? '' : ui.busy.has(id) ? '<span class="spin"></span>'
+      : `<button class="ib dim" style="--d:24px" aria-label="Remove ${esc(s.name)} from the group" title="Remove ${esc(s.name)} from the group" data-act="unlink" data-id="${id}">${icon('link-simple-break')}</button>`;
+    return `<div class="mrow">
+      ${speakerIcon(s.model)}<span class="mn">${esc(s.name)}</span>
+      <button class="ib${s.muted ? ' faint' : ''}" style="--d:24px" aria-label="${s.muted ? 'Unmute' : 'Mute'} ${esc(s.name)}" title="${s.muted ? 'Unmute' : 'Mute'} ${esc(s.name)}" data-act="smute" data-id="${id}">${icon(s.muted ? 'speaker-slash' : 'speaker-high')}</button>
+      <input type="range" min="0" max="100" value="${s.volume}" style="--v:${s.volume}%" class="${quiet ? 'quiet' : ''}" aria-label="${esc(s.name)} volume" data-speaker="${id}">
+      <span class="vol">${s.volume}</span><span class="slot">${leave}</span>
+    </div>`;
+  }).join('');
+  return `<div class="members"><div class="cap">${g.members.length} speakers in this group</div>${rows}</div>`;
 }
 
 function row(g) {
@@ -369,7 +399,7 @@ function row(g) {
   const volume = volumeOf(g);
   const text = subtitle(g);
   return `<div class="panel row">
-    <div class="who" role="button" tabindex="0" aria-label="Show controls for ${name}" data-act="expand" data-id="${g.id}">
+    <div class="who" role="button" tabindex="0" aria-label="Show controls for ${name}" data-act="open" data-id="${g.id}">
       ${speakerIcon(speaker(g.members[0]).model)}
       <span class="t"><span class="n">${name}</span>${text ? `<span class="s">${esc(text)}</span>` : ''}</span>
     </div>
@@ -530,7 +560,9 @@ function preferredHeight() {
   const rooms = Math.min(640, Math.max(280, 66 + groups.reduce((sum, g) => sum + (isFull(g) ? 122 : 52) + 8, 0) + 36));
   if (ui.page !== 'rooms') return Math.max(rooms, 520);
   // Unlike the app, grow to show the group editor: here there is room to.
-  return Math.min(640, rooms + (ui.editing ? 37 + (SPEAKERS.length - 1) * 34 : 0));
+  const speakers = groups.filter(g => g.members.length > 1 && ui.membersOpen.has(g.id))
+    .reduce((sum, g) => sum + 33 + g.members.length * 34, 0);
+  return Math.min(640, rooms + speakers + (ui.editing ? 37 + (SPEAKERS.length - 1) * 34 : 0));
 }
 
 function render() {
@@ -602,8 +634,28 @@ const actions = {
     if (!(g.now && g.now.lineIn)) g.now = albumNow();
   },
   mute(id) { const g = group(id); g.muted = !g.muted; },
-  expand(id) { ui.expanded.add(id); },
-  collapse(id) { ui.expanded.delete(id); if (ui.editing === id) ui.editing = null; },
+  // A room on its own opens from one row to its full controls. A group opens
+  // further, to the speakers in it; closing that returns an idle group to a
+  // row, while a playing one keeps its controls.
+  open(id) {
+    const g = group(id);
+    const open = g.members.length > 1 ? ui.membersOpen : ui.expanded;
+    if (open.delete(id)) {
+      if (ui.editing === id) ui.editing = null;
+      if (!g.playing) ui.expanded.delete(id);
+    } else {
+      open.add(id);
+      ui.expanded.add(id);
+    }
+  },
+  smute(id) { const s = speaker(id); s.muted = !s.muted; },
+  unlink(id) {
+    regroup(id, () => {
+      leave(id);
+      groups.push({ id, members: [id], playing: false, muted: false, now: null });
+    });
+    return false;
+  },
   edit(id) { ui.editing = ui.editing === id ? null : id; },
   member(id, el) {
     const room = el.dataset.room;
@@ -682,16 +734,31 @@ popover.addEventListener('keydown', event => {
   }
 });
 
-// Dragging a slider moves every speaker in the room, without a redraw.
+// Dragging a slider, without a redraw. A group's slider sets every speaker
+// in it to the same level; a speaker's own sets it apart again, and the
+// group's follows as their average.
 popover.addEventListener('input', event => {
   const slider = event.target;
   if (slider.type !== 'range') return;
+  const show = (input, value) => {
+    input.value = value;
+    input.style.setProperty('--v', value + '%');
+    const readout = input.nextElementSibling;
+    if (readout && readout.classList.contains('vol')) readout.textContent = value;
+  };
+  const card = slider.closest('.card');
+
+  if (slider.dataset.speaker) {
+    speaker(slider.dataset.speaker).volume = +slider.value;
+    show(slider, slider.value);
+    show(card.querySelector('input.group'), volumeOf(groupOf(slider.dataset.speaker)));
+    return;
+  }
   const g = group(slider.dataset.id);
   if (!g) return;
   for (const id of g.members) speaker(id).volume = +slider.value;
-  slider.style.setProperty('--v', slider.value + '%');
-  const readout = slider.nextElementSibling;
-  if (readout && readout.classList.contains('vol')) readout.textContent = slider.value;
+  show(slider, slider.value);
+  if (card) card.querySelectorAll('input[data-speaker]').forEach(input => show(input, slider.value));
 });
 
 render();
