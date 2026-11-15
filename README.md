@@ -73,8 +73,11 @@ button searches the network for speakers again.
 Settings offers a neutral **System** theme, which follows the operating
 system's light or dark mode, and eleven themes borrowed from code editors:
 Catppuccin (Latte, Mocha), Dracula, Gruvbox (Dark, Light), Nord, One Dark,
-Rosé Pine, Solarized (Dark, Light) and Tokyo Night. The popover stays
-translucent in every theme unless **Solid background** is switched on.
+Rosé Pine, Solarized (Dark, Light) and Tokyo Night.
+
+**Background** sets how much of the desktop shows through, in any theme:
+*Clear* lets its colours and shapes through a light tint, *Frosted* leaves only
+a hint of its colour for steadier contrast, and *Solid* shows none of it.
 
 Your choices are saved to `config.toml` in the platform's configuration
 directory (`~/Library/Application Support/sonibar/` on macOS,
@@ -82,7 +85,7 @@ directory (`~/Library/Application Support/sonibar/` on macOS,
 
 ```toml
 theme = "tokyo-night"
-solid_background = false
+backdrop = "clear"
 ```
 
 ## Building

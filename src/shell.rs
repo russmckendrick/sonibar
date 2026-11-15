@@ -119,7 +119,7 @@ impl Shell {
         };
 
         let household = self.household.clone();
-        let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
+        let (window, view) = ui::open_window(options, cx, |window, cx| {
             cx.new(|cx| PopoverView::new(household, window, cx))
         })?;
 

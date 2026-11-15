@@ -14,11 +14,64 @@ use crate::theme::{Palette, ThemeId};
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeId,
-    /// Draw the popover opaque instead of letting the desktop show through.
-    pub solid_background: bool,
+    pub backdrop: Backdrop,
+    /// How the backdrop was chosen before there were three of them. Read so
+    /// an older settings file keeps its meaning; never written.
+    #[serde(skip_serializing)]
+    solid_background: Option<bool>,
+}
+
+/// How much of the desktop shows through the popover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backdrop {
+    /// Lightly tinted: the desktop's colours and shapes come through.
+    #[default]
+    Clear,
+    /// Heavily tinted: a hint of the desktop's colour, and steadier contrast.
+    Frosted,
+    /// Opaque: the theme's own background and nothing else.
+    Solid,
+}
+
+impl Backdrop {
+    pub const ALL: [Self; 3] = [Self::Clear, Self::Frosted, Self::Solid];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "Clear",
+            Self::Frosted => "Frosted",
+            Self::Solid => "Solid",
+        }
+    }
+
+    /// The name used in the settings file and in element IDs.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Frosted => "frosted",
+            Self::Solid => "solid",
+        }
+    }
 }
 
 impl Settings {
+    pub fn new(theme: ThemeId, backdrop: Backdrop) -> Self {
+        Self {
+            theme,
+            backdrop,
+            solid_background: None,
+        }
+    }
+
+    /// Carries over a choice made in an older version of the settings file.
+    fn migrated(mut self) -> Self {
+        if self.solid_background.take() == Some(true) {
+            self.backdrop = Backdrop::Solid;
+        }
+        self
+    }
+
     /// `~/Library/Application Support/sonibar/config.toml` on macOS,
     /// `%APPDATA%\sonibar\config.toml` on Windows, and
     /// `~/.config/sonibar/config.toml` on Linux.
@@ -31,10 +84,12 @@ impl Settings {
     /// cannot stop the app from starting.
     pub fn load(path: &Path) -> Self {
         match fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
-                tracing::warn!("ignoring invalid settings in {}: {error}", path.display());
-                Self::default()
-            }),
+            Ok(text) => toml::from_str::<Self>(&text)
+                .map(Self::migrated)
+                .unwrap_or_else(|error| {
+                    tracing::warn!("ignoring invalid settings in {}: {error}", path.display());
+                    Self::default()
+                }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => {
                 tracing::warn!("could not read {}: {error}", path.display());
@@ -149,10 +204,7 @@ mod tests {
     #[test]
     fn settings_survive_a_save_and_load() {
         let path = scratch_file("roundtrip");
-        let settings = Settings {
-            theme: ThemeId::TokyoNight,
-            solid_background: true,
-        };
+        let settings = Settings::new(ThemeId::TokyoNight, Backdrop::Frosted);
         settings.save(&path).expect("settings save");
 
         assert_eq!(Settings::load(&path), settings);
@@ -169,13 +221,26 @@ mod tests {
     #[test]
     fn missing_keys_fall_back_individually() {
         let settings: Settings = toml::from_str("theme = \"nord\"").expect("valid settings");
-        assert_eq!(
-            settings,
-            Settings {
-                theme: ThemeId::Nord,
-                solid_background: false,
-            }
-        );
+        assert_eq!(settings, Settings::new(ThemeId::Nord, Backdrop::Clear));
+    }
+
+    #[test]
+    fn an_older_solid_background_setting_is_carried_over() {
+        let path = scratch_file("legacy");
+        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+
+        fs::write(&path, "theme = \"nord\"\nsolid_background = true\n").expect("a file");
+        let settings = Settings::load(&path);
+        assert_eq!(settings, Settings::new(ThemeId::Nord, Backdrop::Solid));
+
+        // Once saved, only the new key is written.
+        settings.save(&path).expect("settings save");
+        let written = fs::read_to_string(&path).expect("a file");
+        assert!(written.contains("backdrop = \"solid\""));
+        assert!(!written.contains("solid_background"));
+
+        fs::write(&path, "solid_background = false\n").expect("a file");
+        assert_eq!(Settings::load(&path), Settings::default());
     }
 
     #[test]

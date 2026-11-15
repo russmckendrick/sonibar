@@ -1,5 +1,6 @@
 //! Writes PNGs of the popover in every theme, and of its other pages, for visual
-//! review. Nothing is asserted about the pixels.
+//! review. One thing is asserted about the pixels: that the popover is
+//! see-through, which no other test can tell.
 //!
 //! ```bash
 //! SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots
@@ -23,7 +24,7 @@ use sonibar::household::Household;
 use sonibar::media::{Library, MediaItem};
 use sonibar::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
 use sonibar::network::{DeviceDetails, NetworkNode};
-use sonibar::settings::{Appearance, Settings};
+use sonibar::settings::{Appearance, Backdrop, Settings};
 use sonibar::theme::{THEMES, ThemeId};
 use sonibar::ui::{self, PopoverView};
 
@@ -40,6 +41,7 @@ fn main() {
         return;
     }
     std::fs::create_dir_all(&dir).expect("the snapshot directory can be created");
+    assert_see_through();
 
     // Every theme with the room list; the other pages in a couple of themes.
     let mut shots: Vec<(ThemeId, State)> =
@@ -75,6 +77,66 @@ enum Click {
     Node(&'static str),
 }
 
+/// The one thing checked here, because only real pixels can show it: with no
+/// wallpaper drawn behind it, the popover leaves the window see-through.
+/// Anything opaque painted underneath (as GPUI Kit's `Root` does by default)
+/// would hide the desktop and make glass indistinguishable from solid.
+fn assert_see_through() {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_kit::platform::current_platform(true).text_system(),
+        Arc::new(AppAssets),
+        gpui_kit::platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        // A fixed light theme, so the check does not depend on this machine.
+        let settings = Settings::new(ThemeId::CatppuccinLatte, Backdrop::Clear);
+        Appearance::install(settings, None, cx);
+    });
+    let (window, _) = cx
+        .update(|cx| {
+            let (household, _log) = Household::fixture(Connection::Searching, Vec::new(), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(ui::WIDTH), px(320.0)),
+                ))),
+                window_background: gpui_kit::WindowBackgroundAppearance::Transparent,
+                focus: false,
+                show: false,
+                ..Default::default()
+            };
+            ui::open_window(options, cx, |window, cx| {
+                cx.new(|cx| PopoverView::new(household, window, cx))
+            })
+        })
+        .expect("a window");
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .expect("the window is open");
+    let image = cx
+        .capture_screenshot(window)
+        .expect("offscreen rendering is available");
+
+    // The offscreen renderer has no alpha channel: it clears to black and
+    // blends onto that. So "see-through" shows up as black where nothing is
+    // drawn, and as the tint darkened by the black behind it elsewhere.
+    let corner = image.get_pixel(1, 1);
+    let body = image.get_pixel(image.width() / 2, image.height() - 30);
+    assert_eq!(
+        corner.0[..3],
+        [0, 0, 0],
+        "outside the rounded corner must be clear"
+    );
+    // The red channel of the theme's near-white background.
+    let tint = (ThemeId::CatppuccinLatte.palette(false).background >> 16) as u8;
+    let lightest = body.0[..3].iter().copied().max().unwrap_or(0);
+    assert!(
+        (40..(f32::from(tint) * 0.9) as u8).contains(&lightest),
+        "the glass must let what is behind it through, but drew {body:?} for a tint of {tint}"
+    );
+    println!("snapshots: popover is see-through ({body:?} over black)");
+}
+
 struct State {
     name: &'static str,
     connection: Connection,
@@ -92,10 +154,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
     );
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let settings = Settings {
-            theme,
-            solid_background: false,
-        };
+        let settings = Settings::new(theme, Backdrop::Clear);
         // No path: snapshots must not touch the user's settings.
         Appearance::install(settings, None, cx);
     });
@@ -130,9 +189,9 @@ fn render(theme: ThemeId, state: State, path: &Path) {
                 show: false,
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            ui::open_window(options, cx, |window, cx| {
                 let popover = cx.new(|cx| PopoverView::new(household, window, cx));
-                cx.new(|_| Backdrop { popover, dark })
+                cx.new(|_| Wallpaper { popover, dark })
             })
         })
         .expect("a window");
@@ -160,12 +219,12 @@ fn render(theme: ThemeId, state: State, path: &Path) {
 }
 
 /// A soft, colourful stand-in for a blurred desktop, with the popover on it.
-struct Backdrop {
+struct Wallpaper {
     popover: Entity<PopoverView>,
     dark: bool,
 }
 
-impl Render for Backdrop {
+impl Render for Wallpaper {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let wash = |from: u32, to: u32, angle: f32, strength: f32| {
             div().absolute().inset_0().bg(linear_gradient(

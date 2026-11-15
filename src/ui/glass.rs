@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::assets::AppIcon;
-use crate::settings::Appearance;
+use crate::settings::{Appearance, Backdrop};
 use crate::theme::Palette;
 
 /// Every colour the popover draws with, resolved for the current theme.
@@ -43,24 +43,23 @@ pub struct Glass {
 
 impl Glass {
     pub fn of(cx: &App) -> Self {
-        Self::from_palette(
-            Appearance::palette(cx),
-            Appearance::settings(cx).solid_background,
-        )
+        Self::from_palette(Appearance::palette(cx), Appearance::settings(cx).backdrop)
     }
 
-    pub fn from_palette(palette: Palette, solid: bool) -> Self {
-        // Without a compositor that blurs what is behind the window, the tint
-        // is all that separates the text from the desktop, so it has to do
-        // more of the work. X11 and many Wayland compositors do not blur.
-        let tint_opacity = if solid {
-            1.0
-        } else if cfg!(target_os = "linux") {
-            0.94
-        } else if palette.dark {
-            0.72
-        } else {
-            0.64
+    pub fn from_palette(palette: Palette, backdrop: Backdrop) -> Self {
+        // How much of the popover is the theme's colour rather than the
+        // desktop's. A uniform wallpaper blurred behind a heavy tint is hard
+        // to tell from a solid colour, so "clear" lets a good deal through.
+        let (tint_opacity, panel_opacity) = match backdrop {
+            Backdrop::Solid => (1.0, 0.6),
+            // Without a compositor that blurs what is behind the window, the
+            // tint is all that separates the text from the desktop. X11 and
+            // many Wayland compositors do not blur.
+            _ if cfg!(target_os = "linux") => (0.94, 0.6),
+            Backdrop::Frosted if palette.dark => (0.72, 0.55),
+            Backdrop::Frosted => (0.64, 0.6),
+            Backdrop::Clear if palette.dark => (0.42, 0.42),
+            Backdrop::Clear => (0.36, 0.46),
         };
 
         let background: Hsla = rgb(palette.background).into();
@@ -79,7 +78,7 @@ impl Glass {
                 white().opacity(0.7)
             },
             sheen: white().opacity(if palette.dark { 0.05 } else { 0.35 }),
-            panel: surface.opacity(if palette.dark { 0.55 } else { 0.6 }),
+            panel: surface.opacity(panel_opacity),
             panel_edge: text.opacity(0.09),
             control: text.opacity(0.08),
             control_hover: text.opacity(0.14),
@@ -194,52 +193,6 @@ pub fn pill_button(
         .child(label)
 }
 
-/// An on/off switch.
-pub fn toggle(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    on: bool,
-    glass: &Glass,
-) -> Button {
-    div()
-        .id(id)
-        .role(Role::Switch)
-        .aria_label(label.into())
-        .test_support()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(px(38.0))
-        .h(px(22.0))
-        .p(px(2.0))
-        .rounded_full()
-        .cursor_pointer()
-        .bg(if on {
-            glass.accent
-        } else {
-            glass.control_active
-        })
-        .when_on(on)
-        .child(
-            div()
-                .size(px(18.0))
-                .rounded_full()
-                .bg(if on { glass.on_accent } else { white() })
-                .shadow(lift(black().opacity(0.2), px(3.0))),
-        )
-}
-
-trait WhenOn {
-    fn when_on(self, on: bool) -> Self;
-}
-
-impl WhenOn for Button {
-    /// Slides the knob to the right-hand end.
-    fn when_on(self, on: bool) -> Self {
-        if on { self.justify_end() } else { self }
-    }
-}
-
 /// A small round tile holding an icon or a spinner, for empty states.
 pub fn badge(glass: &Glass, content: impl IntoElement) -> Div {
     div()
@@ -263,4 +216,50 @@ pub fn section_label(glass: &Glass, text: &'static str) -> Div {
         .text_size(px(11.0))
         .text_color(glass.text_faint)
         .child(text)
+}
+
+/// One option in a row of mutually exclusive choices.
+pub fn segment(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    selected: bool,
+    glass: &Glass,
+) -> Button {
+    let hover = glass.control_hover;
+
+    div()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label)
+        .test_support()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .h(px(26.0))
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .text_color(if selected {
+            glass.on_accent
+        } else {
+            glass.text_dim
+        })
+        .map_selected(selected, glass.accent, hover)
+        .child(label)
+}
+
+trait MapSelected {
+    fn map_selected(self, selected: bool, fill: Hsla, hover: Hsla) -> Self;
+}
+
+impl MapSelected for Button {
+    /// The chosen segment is filled; the others only respond to the pointer.
+    fn map_selected(self, selected: bool, fill: Hsla, hover: Hsla) -> Self {
+        if selected {
+            self.bg(fill)
+        } else {
+            self.hover(move |style| style.bg(hover))
+        }
+    }
 }

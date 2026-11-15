@@ -8,16 +8,18 @@ mod network;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::Root;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, Task, TestSupportExt as _, Transformation, Window, WindowBackgroundAppearance,
-    div, img, linear_color_stop, linear_gradient, percentage, px, rgb, white,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Task, TestSupportExt as _, Transformation, Window,
+    WindowBackgroundAppearance, WindowOptions, div, img, linear_color_stop, linear_gradient,
+    percentage, px, rgb, transparent_black, white,
 };
 
 use self::glass::Glass;
@@ -25,7 +27,7 @@ use self::marquee::Marquee;
 use crate::assets::{AppIcon, SpeakerIcon};
 use crate::household::Household;
 use crate::model::{Connection, Member, Room, SpeakerId};
-use crate::settings::{Appearance, system_is_dark};
+use crate::settings::{Appearance, Backdrop, system_is_dark};
 use crate::sonos::Command;
 use crate::theme::{THEMES, ThemeId};
 
@@ -64,9 +66,31 @@ pub fn preferred_height(household: &Household) -> f32 {
     (HEADER + cards + SPARE).clamp(280.0, 640.0)
 }
 
+/// Opens a window showing a view, with nothing painted behind it.
+///
+/// This is `gpui_kit::open_window` with one difference. That wraps the view
+/// in a `Root` (which tooltips and focus handling need), and `Root` fills the
+/// window with the component theme's opaque background. Under a translucent
+/// view that fill is all that shows through, hiding the desktop the window
+/// was made see-through to reveal, so here it is cleared.
+pub fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+    let mut built = None;
+    let window = cx.open_window(options, |window, cx| {
+        let view = build(window, cx);
+        built = Some(view.clone());
+        cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
+    })?;
+    let view = built.ok_or_else(|| anyhow::anyhow!("the window did not build its view"))?;
+    Ok((window.into(), view))
+}
+
 /// The window background the current settings call for.
 pub fn window_background(cx: &App) -> WindowBackgroundAppearance {
-    if Appearance::settings(cx).solid_background {
+    if Appearance::settings(cx).backdrop == Backdrop::Solid {
         // Still transparent, so the corners outside the rounded edge are clear.
         WindowBackgroundAppearance::Transparent
     } else {
@@ -950,40 +974,49 @@ impl PopoverView {
             .child(
                 glass::panel(glass)
                     .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
+                        h_flex()
+                            .items_center()
+                            .justify_between()
                             .child(
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(glass.text)
-                                    .child("Solid background"),
+                                    .child("Background"),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(glass.text_dim)
-                                    .child("Stop the desktop showing through."),
-                            ),
+                            .child(div().text_size(px(11.0)).text_color(glass.text_dim).child(
+                                match settings.backdrop {
+                                    Backdrop::Clear => "The desktop shows through.",
+                                    Backdrop::Frosted => "A hint of the desktop.",
+                                    Backdrop::Solid => "Nothing shows through.",
+                                },
+                            )),
                     )
                     .child(
-                        glass::toggle(
-                            "solid-background",
-                            "Solid background",
-                            settings.solid_background,
-                            glass,
-                        )
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            Appearance::update(cx, |settings| {
-                                settings.solid_background = !settings.solid_background;
-                            });
-                            window.set_background_appearance(window_background(cx));
-                        })),
+                        h_flex()
+                            .gap_1()
+                            .p(px(3.0))
+                            .rounded(px(11.0))
+                            .bg(glass.control)
+                            .children(Backdrop::ALL.map(|backdrop| {
+                                glass::segment(
+                                    SharedString::from(format!("backdrop-{}", backdrop.slug())),
+                                    backdrop.name(),
+                                    backdrop == settings.backdrop,
+                                    glass,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, window, cx| {
+                                        Appearance::update(cx, |settings| {
+                                            settings.backdrop = backdrop;
+                                        });
+                                        window.set_background_appearance(window_background(cx));
+                                    },
+                                ))
+                            })),
                     ),
             )
             .child(glass::section_label(glass, "About").pt_2())
@@ -1273,7 +1306,7 @@ mod tests {
     use crate::media::{Library, MediaItem};
     use crate::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
     use crate::network::NetworkNode;
-    use crate::settings::{Appearance, Settings};
+    use crate::settings::{Appearance, Backdrop, Settings};
     use crate::sonos::{Command, CommandLog};
     use crate::theme::ThemeId;
 
@@ -1311,7 +1344,7 @@ mod tests {
         rooms: Vec<Room>,
     ) -> (AnyWindowHandle, Entity<Household>, CommandLog) {
         let (household, log) = Household::fixture(connection, rooms, cx);
-        let (window, _) = gpui_kit::open_window(options(), cx, {
+        let (window, _) = super::open_window(options(), cx, {
             let household = household.clone();
             |window, cx| cx.new(|cx| PopoverView::new(household, window, cx))
         })
@@ -1471,18 +1504,12 @@ mod tests {
             // The rooms are replaced by the settings, not shown beside them.
             assert!(window.try_find(("toggle", 0usize)).is_none());
             window.click("theme-nord", cx);
-            window.click("solid-background", cx);
+            window.click("backdrop-solid", cx);
         })
         .expect("the window is open");
 
         let settings = cx.read(Appearance::settings);
-        assert_eq!(
-            settings,
-            Settings {
-                theme: ThemeId::Nord,
-                solid_background: true,
-            }
-        );
+        assert_eq!(settings, Settings::new(ThemeId::Nord, Backdrop::Solid));
 
         cx.update_window(window, |_, window, cx| {
             window.click("back", cx);
