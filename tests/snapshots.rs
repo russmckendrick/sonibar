@@ -481,7 +481,7 @@ fn settings() -> State {
     State {
         name: "settings",
         click: Some(Click::Settings),
-        extra_height: 150.0,
+        extra_height: 240.0,
         ..rooms()
     }
 }

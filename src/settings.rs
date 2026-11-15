@@ -8,6 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, WindowAppearance};
 use serde::{Deserialize, Serialize};
 
+use crate::autostart;
 use crate::theme::{Palette, ThemeId};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +16,9 @@ use crate::theme::{Palette, ThemeId};
 pub struct Settings {
     pub theme: ThemeId,
     pub backdrop: Backdrop,
+    /// Whether to start when the user logs in. The system holds the entry
+    /// that makes this happen; this records that it was asked for.
+    pub start_at_login: bool,
     /// How the backdrop was chosen before there were three of them. Read so
     /// an older settings file keeps its meaning; never written.
     #[serde(skip_serializing)]
@@ -60,6 +64,7 @@ impl Settings {
         Self {
             theme,
             backdrop,
+            start_at_login: false,
             solid_background: None,
         }
     }
@@ -130,6 +135,13 @@ impl Appearance {
     pub fn init(cx: &mut App) {
         let path = Settings::path();
         let settings = path.as_deref().map(Settings::load).unwrap_or_default();
+        // Registered again each launch, so the entry follows the app if it
+        // has been moved since.
+        if settings.start_at_login
+            && let Err(error) = autostart::set(true)
+        {
+            tracing::warn!("could not refresh start at login: {error:#}");
+        }
         Self::install(settings, path, cx);
     }
 
@@ -148,6 +160,21 @@ impl Appearance {
     /// The colours of the current theme.
     pub fn palette(cx: &App) -> Palette {
         Self::settings(cx).theme.palette(system_is_dark(cx))
+    }
+
+    /// Turns starting at login on or off, with the system and in the
+    /// settings. Nothing is changed if the system refuses.
+    pub fn set_start_at_login(cx: &mut App, enabled: bool) -> Result<()> {
+        // Without a settings file this is a test, which must not register
+        // anything with the system it runs on.
+        let persistent = cx
+            .try_global::<Self>()
+            .is_some_and(|appearance| appearance.path.is_some());
+        if persistent {
+            autostart::set(enabled)?;
+        }
+        Self::update(cx, |settings| settings.start_at_login = enabled);
+        Ok(())
     }
 
     /// Changes the settings, saves them, and redraws everything.
@@ -204,7 +231,10 @@ mod tests {
     #[test]
     fn settings_survive_a_save_and_load() {
         let path = scratch_file("roundtrip");
-        let settings = Settings::new(ThemeId::TokyoNight, Backdrop::Frosted);
+        let settings = Settings {
+            start_at_login: true,
+            ..Settings::new(ThemeId::TokyoNight, Backdrop::Frosted)
+        };
         settings.save(&path).expect("settings save");
 
         assert_eq!(Settings::load(&path), settings);

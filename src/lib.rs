@@ -4,6 +4,7 @@
 //! endorsed by or sponsored by Sonos, Inc.
 
 pub mod assets;
+pub mod autostart;
 pub mod diagram;
 pub mod household;
 pub mod http;

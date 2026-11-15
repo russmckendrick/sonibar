@@ -114,7 +114,15 @@ directory (`~/Library/Application Support/sonibar/` on macOS,
 ```toml
 theme = "tokyo-night"
 backdrop = "clear"
+start_at_login = true
 ```
+
+**Start at login** opens Sonibar when you log in. It registers a Launch Agent
+on macOS (`~/Library/LaunchAgents/Sonibar.plist`), a value under the current
+user's `Run` registry key on Windows, and an autostart entry on Linux
+(`~/.config/autostart/`); none needs administrator rights. It points at
+wherever Sonibar is running from when you switch it on, and is refreshed each
+time Sonibar starts, so move the app first and then launch it once.
 
 ## Building
 

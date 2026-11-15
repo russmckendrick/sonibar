@@ -251,6 +251,41 @@ pub fn pill_button(
         .child(label)
 }
 
+/// An on/off switch.
+pub fn toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    glass: &Glass,
+) -> Button {
+    let switch = div()
+        .id(id)
+        .role(Role::Switch)
+        .aria_label(label.into())
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(38.0))
+        .h(px(22.0))
+        .p(px(2.0))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on {
+            glass.accent
+        } else {
+            glass.control_active
+        });
+    // The knob rests at the right-hand end when the switch is on.
+    if on { switch.justify_end() } else { switch }.child(
+        div()
+            .size(px(18.0))
+            .rounded_full()
+            .bg(if on { glass.on_accent } else { white() })
+            .shadow(lift(black().opacity(0.2), px(3.0))),
+    )
+}
+
 /// A small round tile holding an icon or a spinner, for empty states.
 pub fn badge(glass: &Glass, content: impl IntoElement) -> Div {
     div()

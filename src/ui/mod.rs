@@ -172,6 +172,8 @@ pub struct PopoverView {
     whole_room: bool,
     /// When the map was last copied, to confirm it for a moment.
     copied_at: Option<Instant>,
+    /// Why the last change in Settings could not be made, if it could not.
+    settings_error: Option<String>,
     /// Whether the window has been focused yet; it must not be dismissed for
     /// being inactive before it was ever active.
     activated: bool,
@@ -241,6 +243,7 @@ impl PopoverView {
             selected_node: None,
             whole_room: false,
             copied_at: None,
+            settings_error: None,
             activated: window.is_window_active(),
             _subscriptions: subscriptions,
             _refresh: refresh,
@@ -1276,6 +1279,66 @@ impl PopoverView {
                             })),
                     ),
             )
+            .child(glass::section_label(glass, "General").pt_2())
+            .child(
+                glass::panel(glass)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(glass.text)
+                                            .child("Start at login"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(glass.text_dim)
+                                            .child("Open Sonibar when you log in."),
+                                    ),
+                            )
+                            .child(
+                                glass::toggle(
+                                    "start-at-login",
+                                    "Start at login",
+                                    settings.start_at_login,
+                                    glass,
+                                )
+                                .on_click(cx.listener({
+                                    let enabled = !settings.start_at_login;
+                                    move |this, _, _, cx| {
+                                        this.settings_error =
+                                            Appearance::set_start_at_login(cx, enabled).err().map(
+                                                |error| {
+                                                    tracing::warn!("{error:#}");
+                                                    format!("{error}.")
+                                                },
+                                            );
+                                        cx.notify();
+                                    }
+                                })),
+                            ),
+                    )
+                    .when_some(self.settings_error.clone(), |panel, error| {
+                        panel.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(glass.danger)
+                                .child(error),
+                        )
+                    }),
+            )
             .child(glass::section_label(glass, "About").pt_2())
             .child(
                 glass::panel(glass)
@@ -1586,7 +1649,7 @@ mod tests {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::new(
                 point(px(0.0), px(0.0)),
-                size(px(super::WIDTH), px(560.0)),
+                size(px(super::WIDTH), px(820.0)),
             ))),
             focus: false,
             show: false,
@@ -1782,6 +1845,14 @@ mod tests {
 
         let settings = cx.read(Appearance::settings);
         assert_eq!(settings, Settings::new(ThemeId::Nord, Backdrop::Solid));
+
+        // Start at login is recorded, and switches back off. (With no
+        // settings file, as here, nothing is registered with the system.)
+        for expected in [true, false] {
+            cx.update_window(window, |_, window, cx| window.click("start-at-login", cx))
+                .expect("the window is open");
+            assert_eq!(cx.read(Appearance::settings).start_at_login, expected);
+        }
 
         cx.update_window(window, |_, window, cx| {
             window.click("back", cx);
