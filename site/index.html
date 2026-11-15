@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sonibar: Sonos controls in your menu bar</title>
-<meta name="description" content="Sonibar puts play, pause, volume and grouping for every Sonos room in your menu bar or system tray. Free, open source, for macOS, Windows and Linux. Unofficial; not affiliated with Sonos, Inc.">
+<meta name="description" content="Sonibar puts play, pause, seek, volume, queues and grouping for every Sonos room in your menu bar or system tray. Free, open source, for macOS, Windows and Linux. Unofficial; not affiliated with Sonos, Inc.">
 <meta name="theme-color" content="#2A5CA8">
 <link rel="canonical" href="https://sonibar.app/">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
@@ -115,7 +115,7 @@ h1 em { font-style: normal; }
 .split .btn:last-child { border-radius: 0 99px 99px 0; border-left: 0; padding-left: 16px; }
 
 /* ---- the popover, drawn to the app's own measurements ---- */
-.stage { width: 372px; max-width: 100%; justify-self: end; min-height: 678px; }
+.stage { width: 372px; max-width: 100%; justify-self: end; min-height: 718px; }
 /* A stretch of the macOS menu bar, for the popover to hang from. It is the
    desktop's, not the app's, so it does not take the theme. */
 .menubar {
@@ -181,6 +181,12 @@ h1 em { font-style: normal; }
 .playing .toggle:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
 .toggle .i { --i: url(icons/play.svg); }
 .playing .toggle .i { --i: url(icons/pause.svg); }
+.line.snug { gap: 4px; }
+.lit { color: var(--accent); }
+.time { flex: none; width: 34px; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.time.end { text-align: right; }
+/* The household's actions, which stay put while the rooms scroll. */
+.actions { display: flex; flex: none; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 4px 12px 12px; }
 .vol { width: 20px; flex: none; text-align: right; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .grouped { background: var(--control-hover); color: var(--accent); }
 .dim { color: var(--text-dim); }
@@ -321,6 +327,45 @@ input[type="range"].quiet { --fill: var(--text-faint); }
 .playing .record .label { animation-play-state: running; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
+/* A television: a dark cabinet on a stand, its screen alive with static
+   while the room plays and still while it does not. */
+.tv { --u: 1px; display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 1.5); width: calc(var(--u) * 48); height: calc(var(--u) * 48); }
+.media .tv { --u: .833px; }
+.tv .set { position: relative; display: grid; place-items: center; width: calc(var(--u) * 44); height: calc(var(--u) * 32); border-radius: calc(var(--u) * 7); background: #121214; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 2px 6px var(--shadow); }
+.tv .set::after { content: ""; position: absolute; inset: calc(var(--u) * 4); background: linear-gradient(135deg, rgb(255 255 255 / .14), transparent 55%); }
+.tv .screen {
+  width: calc(var(--u) * 36); height: calc(var(--u) * 24);
+  background: #1b1c22 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.95'/%3E%3C/filter%3E%3Crect width='96' height='64' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 96px 64px;
+  opacity: .45;
+  animation: static .42s steps(1) infinite; animation-play-state: paused;
+}
+.playing .tv .screen { opacity: 1; animation-play-state: running; }
+@keyframes static {
+  0% { background-position: 0 0; } 17% { background-position: -37px 19px; } 33% { background-position: 23px -41px; }
+  50% { background-position: -61px -13px; } 67% { background-position: 11px 29px; } 83% { background-position: -47px -53px; }
+}
+.tv .stand { width: calc(var(--u) * 16); height: calc(var(--u) * 3); border-radius: 99px; background: var(--accent); }
+
+/* queue, sound and the filter box */
+.qrow { height: 46px; padding: 0 8px; gap: 4px; cursor: pointer; }
+.qrow.current { background: var(--accent-wash); }
+.qrow.current .t b, .qrow.current .qn { color: var(--accent); }
+.qn { display: grid; place-items: center; flex: none; width: 26px; font-size: 11px; color: var(--text-faint); }
+.qn .i { font-size: 13px; }
+.qrow .slot { display: grid; place-items: center; flex: none; width: 24px; height: 24px; }
+.soundcard { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; }
+.dial { display: flex; align-items: center; gap: 12px; height: 34px; }
+.dial > span:first-child { flex: none; width: 72px; }
+.dial .val { flex: none; width: 52px; text-align: right; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.setting { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+.setting > div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.setting .hint { font-size: 11px; color: var(--text-dim); }
+.seg.six { grid-template-columns: repeat(6, 1fr); margin-bottom: 4px; }
+.filter { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--panel-edge); background: var(--control); }
+.filter .i { font-size: 13px; color: var(--text-dim); }
+.filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; color: inherit; }
+.filter input::placeholder { color: var(--text-faint); }
+
 .row { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px 0 4px; }
 .row .who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 42px; padding: 0 8px; border-radius: 10px; }
 .row .who:hover { background: var(--control); }
@@ -390,7 +435,7 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
 }
 @media (max-width: 560px) { .wrap { padding: 0 16px; } }
 @media (prefers-reduced-motion: reduce) {
-  .marquee span, .record .label, .hub::before, .spk.on::before, .mcard, .spin { animation: none; }
+  .marquee span, .record .label, .tv .screen, .hub::before, .spk.on::before, .mcard, .spin { animation: none; }
   .popover { transition: none; }
 }
 </style>
@@ -401,9 +446,9 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
     <div class="intro">
       <a class="brand" href="https://github.com/russmckendrick/sonibar"><span class="mark"><i class="i" style="--i:url(icons/sonibar.svg)"></i></span>Sonibar</a>
       <h1>Sonos, in your <em>menu bar</em>.</h1>
-      <p class="lede">Play, skip, volume and grouping for every room. macOS, Windows and Linux.</p>
+      <p class="lede">Play, skip, seek, volume, queues and grouping for every room. macOS, Windows and Linux.</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/russmckendrick/sonibar"><i class="i" style="--i:url(icons/github.svg)"></i>Get it on GitHub</a>
+        <a class="btn primary" href="https://github.com/russmckendrick/sonibar/releases/latest"><i class="i" style="--i:url(icons/github.svg)"></i>Download from GitHub</a>
         <div class="split" role="group" aria-label="Theme">
           <button class="btn ghost" id="change-theme"><i class="i" style="--i:url(icons/gear-six.svg)"></i>Change theme</button>
           <button class="btn ghost" id="shuffle-theme" title="Pick another theme at random"><i class="i" style="--i:url(icons/shuffle.svg)"></i>Shuffle</button>
@@ -438,6 +483,14 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             <div class="panel general">
               <div><span>Start at login</span><span class="hint">Open Sonibar when you log in.</span></div>
               <button class="switch" id="start-at-login" role="switch" aria-checked="false" aria-label="Start at login"></button>
+            </div>
+            <div class="panel general">
+              <div><span>Track notifications</span><span class="hint">Say so when a room moves on to another track.</span></div>
+              <button class="switch" role="switch" aria-checked="false" aria-label="Track notifications"></button>
+            </div>
+            <div class="panel general">
+              <div><span>Global shortcuts</span><span class="hint">Control a room from any application.</span></div>
+              <button class="switch" role="switch" aria-checked="false" aria-label="Global shortcuts"></button>
             </div>
             <div class="label" style="padding-top:8px">About</div>
             <div class="panel appearance">
@@ -494,10 +547,12 @@ document.querySelectorAll('[data-backdrops]').forEach(group => {
 });
 choose();
 
-// Start at login: the switch moves, but a web page has nothing to register.
-document.getElementById('start-at-login').addEventListener('click', event => {
-  const toggle = event.currentTarget;
-  toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') !== 'true');
+// Start at login and its neighbours: the switches move, but a web page has
+// nothing to register them with.
+document.querySelectorAll('#page-settings .switch').forEach(toggle => {
+  toggle.addEventListener('click', () => {
+    toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') !== 'true');
+  });
 });
 
 // Shuffle: another theme at random, never the one already showing. It is
