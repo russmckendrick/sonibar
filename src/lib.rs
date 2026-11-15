@@ -6,7 +6,9 @@
 pub mod assets;
 pub mod household;
 pub mod http;
+pub mod media;
 pub mod model;
+pub mod network;
 pub mod placement;
 pub mod settings;
 pub mod shell;
@@ -14,6 +16,7 @@ pub mod sonos;
 pub mod theme;
 pub mod tray;
 pub mod ui;
+pub mod xml;
 
 use gpui_kit::{ActivationPolicy, QuitMode};
 use tracing_subscriber::EnvFilter;

@@ -25,9 +25,10 @@ no account or cloud API is involved.
 | Left-click the icon | Show or hide the popover |
 | Right-click the icon | Menu with **Quit Sonibar** |
 | Click outside the popover, or press <kbd>Esc</kbd> | Hide the popover |
-| Refresh button in the popover header | Search the network for speakers again |
 | Link button on a room | Choose which rooms play together with it |
 | An idle room's name | Open its full controls (skip, mute) |
+| Playlist button in the popover header | Media: favourites, playlists and line-in sources |
+| Wi-Fi button in the popover header | Network: every speaker and how it is connected |
 | Gear button in the popover header | Settings: theme, background, quit |
 
 Each entry is one room, or one group of rooms playing in sync. Whatever is
@@ -42,6 +43,30 @@ Click the link button on a room's card to open its group editor, which lists
 every other room. Tick a room to have it play in sync with this one; untick it
 to send it back to playing on its own. Speakers take a second or so to agree on
 a new grouping, and the room shows a spinner until they have.
+
+### Media
+
+The Media page lists what your Sonos system has saved: **favourites**, **Sonos
+playlists**, and the **line-in** socket of any speaker that has one. Pick the
+room to play in at the top, then click an item. A single stream replaces what
+the room is playing; an album or playlist is added to the room's queue after
+the current track, and playback jumps to it.
+
+Sonibar cannot browse a streaming service's full catalogue. That needs the
+service's own API and your sign-in to it, which speakers do not share. Anything
+you save from a service as a Sonos favourite does appear.
+
+A room playing from a line-in shows a record, which turns while it plays.
+
+### Network
+
+The Network page lists every speaker, including ones bonded into another
+speaker's room (stereo pairs, surrounds, subs) and network extenders: model, IP
+address, software version, whether it has an Ethernet link, and the radio band
+and channel it is on. Click a speaker for the rest: its role in a stereo pair
+or home theatre, battery level, MAC address, serial number, Sonos version,
+hardware revision and whether AirPlay and its microphone are on. The refresh
+button searches the network for speakers again.
 
 ### Themes
 
@@ -127,7 +152,10 @@ tray icon ──click──▶ Shell ──opens──▶ PopoverView ──obse
 | `assets.rs` | The embedded icons. |
 | `household.rs` | UI-side state, updated optimistically and corrected by the worker. |
 | `sonos.rs` | A worker thread owning all blocking network calls to the speakers. |
-| `http.rs` | Plain HTTP for album artwork and the raw group topology. |
+| `media.rs` | Favourites, playlists and line-in sources, read from a speaker's listing. |
+| `network.rs` | Each speaker's network details, read from the household topology. |
+| `xml.rs` | The little XML reading the two modules above need. |
+| `http.rs` | Plain HTTP for artwork, and for the UPnP calls `sonos-sdk` does not expose. |
 | `model.rs` | Plain data shared by the above. |
 | `lib.rs` / `main.rs` | Application start-up; the binary is a thin wrapper so tests can use the library. |
 
@@ -163,8 +191,15 @@ in code). After changing the logo, regenerate the raster icons on macOS with:
 
 ## Credits
 
-Icons are from [Phosphor](https://phosphoricons.com) (MIT; see
+Interface icons are from [Phosphor](https://phosphoricons.com) (MIT; see
 `assets/icons/LICENSE-PHOSPHOR`). The Sonibar mark is this project's own.
+
+The drawings of speaker models are from
+[custom-brand-icons](https://github.com/elax46/custom-brand-icons) by elax46
+and contributors (MIT; see `assets/speakers/LICENSE-CUSTOM-BRAND-ICONS`). They
+are community-made illustrations, not artwork supplied by Sonos; some include
+the Sonos wordmark as it appears on the product. The product designs and that
+wordmark belong to Sonos, Inc.
 
 The named themes use the colour palettes published by their authors:
 [Catppuccin](https://github.com/catppuccin/catppuccin),

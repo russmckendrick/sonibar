@@ -1,6 +1,8 @@
 //! The popover's contents: the list of rooms, and the settings page.
 
 mod glass;
+mod media;
+mod network;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -10,15 +12,15 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
-    TestSupportExt as _, Window, WindowBackgroundAppearance, div, img, linear_color_stop,
-    linear_gradient, px, rgb,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit, ParentElement as _, Render,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, Task, TestSupportExt as _, Transformation, Window, WindowBackgroundAppearance,
+    div, img, linear_color_stop, linear_gradient, percentage, px, rgb, white,
 };
 
 use self::glass::Glass;
-use crate::assets::AppIcon;
+use crate::assets::{AppIcon, SpeakerIcon};
 use crate::household::Household;
 use crate::model::{Connection, Member, Room, SpeakerId};
 use crate::settings::{Appearance, system_is_dark};
@@ -70,10 +72,30 @@ pub fn window_background(cx: &App) -> WindowBackgroundAppearance {
     }
 }
 
+/// The least height the pages other than the room list are given, since
+/// their length has nothing to do with the number of rooms.
+const PAGE_HEIGHT: f32 = 520.0;
+
+/// One revolution of a 33⅓ rpm record.
+const RECORD_REVOLUTION: Duration = Duration::from_millis(1800);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Rooms,
+    Media,
+    Network,
     Settings,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Rooms => "Sonibar",
+            Self::Media => "Media",
+            Self::Network => "Network",
+            Self::Settings => "Settings",
+        }
+    }
 }
 
 pub struct PopoverView {
@@ -85,6 +107,10 @@ pub struct PopoverView {
     expanded: HashSet<SpeakerId>,
     /// The room whose group editor is open.
     editing: Option<SpeakerId>,
+    /// The room the media page will play in, once one has been picked.
+    target: Option<SpeakerId>,
+    /// Speakers whose details are open on the network page.
+    inspecting: HashSet<SpeakerId>,
     /// Whether the window has been focused yet; it must not be dismissed for
     /// being inactive before it was ever active.
     activated: bool,
@@ -138,6 +164,8 @@ impl PopoverView {
             sliders: HashMap::new(),
             expanded: HashSet::new(),
             editing: None,
+            target: None,
+            inspecting: HashSet::new(),
             activated: window.is_window_active(),
             _subscriptions: subscriptions,
             _refresh: refresh,
@@ -151,8 +179,31 @@ impl PopoverView {
             .update(cx, |household, cx| household.send(command, cx));
     }
 
-    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        // These pages show what the speakers say now, not what they said
+        // the last time the page was open.
+        match page {
+            Page::Media => self.send(Command::LoadMedia, cx),
+            Page::Network => self.send(Command::LoadNetwork, cx),
+            Page::Rooms | Page::Settings => {}
+        }
+
+        // Grow or shrink by the difference between what the two pages want,
+        // leaving the width and anything else about the window as it is.
+        let wanted = |page| {
+            let rooms = preferred_height(self.household.read(cx));
+            match page {
+                Page::Rooms => rooms,
+                Page::Media | Page::Network | Page::Settings => rooms.max(PAGE_HEIGHT),
+            }
+        };
+        let change = wanted(page) - wanted(self.page);
         self.page = page;
+        if change != 0.0 {
+            let mut bounds = window.bounds().size;
+            bounds.height += px(change);
+            window.resize(bounds);
+        }
         cx.notify();
     }
 
@@ -245,22 +296,42 @@ impl PopoverView {
             .pl_4()
             .pr_3();
 
-        if self.page == Page::Settings {
+        if self.page != Page::Rooms {
             return row
-                .justify_start()
-                .gap_2()
-                .pl_3()
                 .child(
-                    glass::icon_button("back", AppIcon::Back, "Back to rooms", 30.0, glass)
-                        .on_click(cx.listener(|this, _, _, cx| this.show(Page::Rooms, cx))),
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .ml(px(-4.0))
+                        .child(
+                            glass::icon_button("back", AppIcon::Back, "Back to rooms", 30.0, glass)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show(Page::Rooms, window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .font_semibold()
+                                .text_color(glass.text)
+                                .child(self.page.title()),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .font_semibold()
-                        .text_color(glass.text)
-                        .child("Settings"),
-                );
+                .when(self.page == Page::Network, |row| {
+                    row.child(
+                        glass::icon_button(
+                            "rediscover",
+                            AppIcon::Refresh,
+                            "Search for speakers again",
+                            30.0,
+                            glass,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send(Command::Rediscover, cx);
+                            this.show(Page::Rooms, window, cx);
+                        })),
+                    )
+                });
         }
 
         let household = self.household.read(cx);
@@ -321,20 +392,23 @@ impl PopoverView {
             h_flex()
                 .gap_0p5()
                 .child(
-                    glass::icon_button(
-                        "rediscover",
-                        AppIcon::Refresh,
-                        "Search for speakers",
-                        30.0,
-                        glass,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send(Command::Rediscover, cx);
-                    })),
+                    glass::icon_button("media", AppIcon::Media, "Media", 30.0, glass).on_click(
+                        cx.listener(|this, _, window, cx| this.show(Page::Media, window, cx)),
+                    ),
+                )
+                .child(
+                    glass::icon_button("network", AppIcon::Network, "Network", 30.0, glass)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.show(Page::Network, window, cx)),
+                        ),
                 )
                 .child(
                     glass::icon_button("settings", AppIcon::Settings, "Settings", 30.0, glass)
-                        .on_click(cx.listener(|this, _, _, cx| this.show(Page::Settings, cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.show(Page::Settings, window, cx)
+                            }),
+                        ),
                 ),
         )
     }
@@ -433,14 +507,15 @@ impl PopoverView {
             .pr_2()
             .child(
                 // The name doubles as the way to open the room's full controls.
-                v_flex()
+                h_flex()
                     .id(("room", index))
                     .role(Role::Button)
                     .aria_label(format!("Show controls for {}", room.display_name()))
                     .test_support()
                     .flex_1()
                     .min_w_0()
-                    .justify_center()
+                    .items_center()
+                    .gap_2()
                     .h(px(42.0))
                     .px_2()
                     .rounded(px(10.0))
@@ -450,23 +525,29 @@ impl PopoverView {
                         let id = id.clone();
                         move |this, _, _, cx| this.toggle_expanded(&id, cx)
                     }))
+                    .child(speaker_icon(&room.members[0].model, 24.0).text_color(glass.text_dim))
                     .child(
-                        div()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .font_medium()
-                            .text_color(glass.text)
-                            .child(room.display_name()),
-                    )
-                    .when_some(subtitle(room), |name, subtitle| {
-                        name.child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(glass.text_dim)
-                                .child(subtitle),
-                        )
-                    }),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .font_medium()
+                                    .text_color(glass.text)
+                                    .child(room.display_name()),
+                            )
+                            .when_some(subtitle(room), |name, subtitle| {
+                                name.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .text_color(glass.text_dim)
+                                        .child(subtitle),
+                                )
+                            }),
+                    ),
             )
             .when_some(self.sliders.get(&room.id), |row, slider| {
                 row.child(volume_slider(slider, room, glass).w(px(92.0)).flex_none())
@@ -511,7 +592,7 @@ impl PopoverView {
                 h_flex()
                     .items_center()
                     .gap_3()
-                    .children(self.render_artwork(room, glass, cx))
+                    .child(self.render_artwork(room, glass, cx))
                     .child(
                         v_flex()
                             .id(("room", index))
@@ -617,36 +698,48 @@ impl PopoverView {
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_editing(&id, cx)))
     }
 
-    /// The track's artwork, or for a playing room without any, an accent tile.
-    /// Idle rooms with no artwork get nothing: an empty tile says nothing.
-    fn render_artwork(&self, room: &Room, glass: &Glass, cx: &App) -> Option<AnyElement> {
+    /// What stands for the room's audio: the track's artwork, a record for
+    /// line-in (turning while it plays), a note for other audio, or for a
+    /// room that is not playing, the speaker itself.
+    fn render_artwork(&self, room: &Room, glass: &Glass, cx: &App) -> AnyElement {
         const SIZE: f32 = 44.0;
         const RADIUS: f32 = 10.0;
+        let playing = room.transport.is_active();
 
         if let Some(image) = self.household.read(cx).artwork(room) {
-            return Some(
-                img(image)
-                    .flex_none()
-                    .size(px(SIZE))
-                    .rounded(px(RADIUS))
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element(),
-            );
-        }
-
-        room.transport.is_active().then(|| {
-            div()
-                .flex()
+            return img(image)
                 .flex_none()
-                .items_center()
-                .justify_center()
                 .size(px(SIZE))
                 .rounded(px(RADIUS))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element();
+        }
+
+        let tile = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(SIZE));
+
+        if room
+            .now_playing
+            .as_ref()
+            .is_some_and(|now| now.is_line_in())
+        {
+            return record(SIZE + 4.0, playing, glass).into_any_element();
+        }
+
+        if playing {
+            tile.rounded(px(RADIUS))
                 .bg(glass.accent.opacity(0.18))
                 .text_color(glass.accent)
                 .child(Icon::new(AppIcon::Music).with_size(px(20.0)))
                 .into_any_element()
-        })
+        } else {
+            tile.child(speaker_icon(&room.members[0].model, 34.0).text_color(glass.text_dim))
+                .into_any_element()
+        }
     }
 
     fn render_transport(
@@ -938,8 +1031,10 @@ impl Render for PopoverView {
                 }
                 // Escape steps back out: from settings to rooms, then away.
                 match this.page {
-                    Page::Settings => this.show(Page::Rooms, cx),
                     Page::Rooms => window.remove_window(),
+                    Page::Media | Page::Network | Page::Settings => {
+                        this.show(Page::Rooms, window, cx);
+                    }
                 }
             }))
             .overflow_hidden()
@@ -967,9 +1062,78 @@ impl Render for PopoverView {
             .child(self.render_header(&glass, cx))
             .child(match self.page {
                 Page::Rooms => self.render_rooms(&glass, cx),
+                Page::Media => self.render_media(&glass, cx),
+                Page::Network => self.render_network(&glass, cx),
                 Page::Settings => self.render_settings(&glass, cx),
             })
     }
+}
+
+/// A vinyl record: a black disc with grooves and a fixed sheen, and a label
+/// in the accent colour that turns while the record plays.
+fn record(size: f32, spinning: bool, glass: &Glass) -> impl IntoElement {
+    let groove = |inset: f32| {
+        div()
+            .absolute()
+            .inset(px(inset))
+            .rounded_full()
+            .border_1()
+            .border_color(white().opacity(0.07))
+    };
+    let label = Icon::new(AppIcon::RecordLabel)
+        .with_size(px(size))
+        .text_color(glass.accent);
+
+    // Every layer is laid over the same square, so they share one centre.
+    // The disc's border is drawn on a layer of its own: on the container it
+    // would push the layers inside it off-centre by its width.
+    let layer = || div().absolute().inset_0();
+
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(
+            layer()
+                .rounded_full()
+                .bg(rgb(0x121214))
+                .border_1()
+                .border_color(white().opacity(0.14))
+                .shadow(glass::lift(glass.shadow, px(6.0))),
+        )
+        .child(groove(size * 0.08))
+        .child(groove(size * 0.15))
+        .child(groove(size * 0.22))
+        // Light falls on a record from one side however it turns.
+        .child(
+            layer().child(
+                Icon::new(AppIcon::RecordSheen)
+                    .with_size(px(size))
+                    .text_color(white().opacity(0.1)),
+            ),
+        )
+        .child(layer().map(|layer| {
+            if spinning {
+                layer.child(label.with_animation(
+                    "record-label",
+                    Animation::new(RECORD_REVOLUTION).repeat(),
+                    |label, turn| label.transform(Transformation::rotate(percentage(turn))),
+                ))
+            } else {
+                layer.child(label)
+            }
+        }))
+}
+
+/// The drawing of a speaker model, or a generic speaker for models there is
+/// no drawing of.
+fn speaker_icon(model: &str, size: f32) -> Icon {
+    match SpeakerIcon::for_model(model) {
+        Some(icon) => Icon::new(icon),
+        None => Icon::new(AppIcon::Speaker),
+    }
+    .with_size(px(size))
+    .flex_none()
 }
 
 /// What a room is playing and who with, if either is worth saying.
@@ -1105,8 +1269,10 @@ mod tests {
     };
 
     use super::PopoverView;
-    use crate::household::Household;
-    use crate::model::{Connection, Member, NowPlaying, Room, SpeakerId, Transport};
+    use crate::household::{Device, Household};
+    use crate::media::{Library, MediaItem};
+    use crate::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
+    use crate::network::NetworkNode;
     use crate::settings::{Appearance, Settings};
     use crate::sonos::{Command, CommandLog};
     use crate::theme::ThemeId;
@@ -1119,6 +1285,7 @@ mod tests {
             now_playing: Some(NowPlaying {
                 title: "Song".to_owned(),
                 subtitle: Some("Artist".to_owned()),
+                source: Source::Track,
             }),
             art_url: None,
             volume: 30,
@@ -1325,6 +1492,169 @@ mod tests {
         .expect("the window is open");
         // Changing settings never touches the speakers.
         assert_eq!(log.take(), []);
+    }
+
+    fn favourite(title: &str, collection: bool) -> MediaItem {
+        MediaItem {
+            title: title.to_owned(),
+            description: Some("A service".to_owned()),
+            art_url: None,
+            uri: format!("x-test:{title}"),
+            metadata: "<DIDL-Lite/>".to_owned(),
+            collection,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn media_page_plays_in_the_chosen_room(cx: &mut TestAppContext) {
+        let mut office = room("RINCON_B", "Office", Transport::Stopped);
+        office.members[0].model = "Sonos Port".to_owned();
+        let rooms = vec![room("RINCON_A", "Bedroom", Transport::Playing), office];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let library = Library {
+            favourites: vec![favourite("Radio", false), favourite("Album", true)],
+            playlists: Vec::new(),
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("media", cx);
+        })
+        .expect("the window is open");
+        // Opening the page asks the speakers for the library.
+        assert_eq!(log.take(), [Command::LoadMedia]);
+
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.set_library(library.clone());
+                cx.notify();
+            })
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            // With nothing chosen, media plays in the first room listed.
+            window.click("media-favourite-1", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(
+            log.take(),
+            [Command::PlayMedia {
+                room: SpeakerId("RINCON_A".into()),
+                item: library.favourites[1].clone(),
+            }]
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            // Playing returns to the rooms.
+            assert!(window.try_find("media-favourite-0").is_none());
+            window.click("media", cx);
+            window.click(("target", 1usize), cx);
+            // The Port's line-in is offered as a source of its own.
+            window.click("media-line-in-0", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(
+            log.take(),
+            [
+                Command::LoadMedia,
+                Command::PlayMedia {
+                    room: SpeakerId("RINCON_B".into()),
+                    item: crate::media::line_in(
+                        &Member::new("RINCON_B", "Office").with_model("Sonos Port")
+                    ),
+                },
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn network_page_lists_every_speaker(cx: &mut TestAppContext) {
+        let rooms = vec![room("RINCON_A", "Bedroom", Transport::Playing)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let node = |id: &str, bonded: bool| NetworkNode {
+            id: SpeakerId(id.to_owned()),
+            room: "Bedroom".to_owned(),
+            model: Some("Sonos One".to_owned()),
+            ip: Some("192.168.1.20".to_owned()),
+            software: Some("86.11".to_owned()),
+            wired: !bonded,
+            frequency_mhz: Some(2437),
+            bonded,
+            role: None,
+            battery: None,
+            generation: None,
+            microphone: false,
+            airplay: false,
+        };
+        cx.update(|cx| {
+            household.update(cx, |household, _| {
+                household.set_network(vec![node("RINCON_A", false), node("RINCON_Z", true)]);
+            })
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("network", cx);
+            assert!(window.try_find("node-RINCON_A").is_some());
+            // Bonded speakers are not rooms, but they are on the network.
+            assert!(window.try_find("node-RINCON_Z").is_some());
+            assert!(window.try_find(("toggle", 0usize)).is_none());
+        })
+        .expect("the window is open");
+        assert_eq!(log.take(), [Command::LoadNetwork]);
+
+        // A click opens a speaker's details and asks it for the rest.
+        cx.update_window(window, |_, window, cx| {
+            assert!(window.try_find("details-RINCON_A").is_none());
+            window.click("node-RINCON_A", cx);
+            assert!(window.try_find("details-RINCON_A").is_some());
+            assert!(window.try_find("details-RINCON_Z").is_none());
+        })
+        .expect("the window is open");
+        // Nothing is downloaded in tests, so the speaker counts as silent.
+        let device = cx.read(|cx| {
+            household
+                .read(cx)
+                .device(&SpeakerId("RINCON_A".into()))
+                .cloned()
+        });
+        assert_eq!(device, Some(Device::Unavailable));
+
+        cx.update_window(window, |_, window, cx| {
+            window.click("node-RINCON_A", cx);
+            assert!(window.try_find("details-RINCON_A").is_none());
+        })
+        .expect("the window is open");
+
+        cx.update_window(window, |_, window, cx| window.click("rediscover", cx))
+            .expect("the window is open");
+        assert_eq!(log.take(), [Command::Rediscover]);
+    }
+
+    #[gpui_kit::test]
+    fn line_in_rooms_render_playing_and_paused(cx: &mut TestAppContext) {
+        let line_in = |id: &str, transport| {
+            let mut room = room(id, "Lounge", transport);
+            room.now_playing = Some(NowPlaying {
+                title: "Record Player".to_owned(),
+                subtitle: Some("Line-in".to_owned()),
+                source: Source::LineIn(SpeakerId("RINCON_P".into())),
+            });
+            room
+        };
+        let rooms = vec![
+            line_in("RINCON_A", Transport::Playing),
+            line_in("RINCON_B", Transport::Paused),
+        ];
+        let (window, _, _) = open_settled(cx, Connection::Connected, rooms);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("room", 1usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("previous", 1usize)).is_some());
+        })
+        .expect("the window is open");
     }
 
     #[gpui_kit::test]

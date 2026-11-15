@@ -8,7 +8,9 @@ use anyhow::Result;
 use gpui_kit::{App, AppContext as _, Context, Entity, Image, ImageFormat};
 
 use crate::http;
+use crate::media::Library;
 use crate::model::{Connection, Member, Room, SpeakerId, Transport};
+use crate::network::{self, DeviceDetails, NetworkNode};
 use crate::sonos::{self, Command, SonosHandle, Update};
 
 pub struct Household {
@@ -19,9 +21,27 @@ pub struct Household {
     /// Speakers that have been asked to join or leave a group and have not
     /// yet been seen in their new place.
     regrouping: HashSet<SpeakerId>,
-    /// Album artwork by URL, kept for as long as some room is showing it.
+    /// Favourites and playlists, once they have been asked for.
+    library: Option<Library>,
+    /// How each speaker is connected.
+    network: Vec<NetworkNode>,
+    /// What each speaker says about itself, for those that have been asked.
+    devices: HashMap<SpeakerId, Device>,
+    /// Artwork by URL, kept for as long as something is showing it.
     artwork: HashMap<String, Artwork>,
+    /// Whether to download anything. Off in UI tests, whose made-up
+    /// addresses must not be contacted.
+    online: bool,
     sonos: SonosHandle,
+}
+
+/// A speaker's own details, which are only fetched when asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Device {
+    Loading,
+    Ready(DeviceDetails),
+    /// The speaker did not answer.
+    Unavailable,
 }
 
 enum Artwork {
@@ -40,7 +60,11 @@ impl Household {
             rooms: Vec::new(),
             notice: None,
             regrouping: HashSet::new(),
+            library: None,
+            network: Vec::new(),
+            devices: HashMap::new(),
             artwork: HashMap::new(),
+            online: true,
             sonos,
         });
 
@@ -71,7 +95,11 @@ impl Household {
             rooms,
             notice: None,
             regrouping: HashSet::new(),
+            library: None,
+            network: Vec::new(),
+            devices: HashMap::new(),
             artwork: HashMap::new(),
+            online: false,
             sonos,
         });
         (household, log)
@@ -106,19 +134,106 @@ impl Household {
         self.regrouping.contains(speaker)
     }
 
+    /// The household's favourites and playlists; `None` until they have
+    /// been loaded.
+    pub fn library(&self) -> Option<&Library> {
+        self.library.as_ref()
+    }
+
+    /// Every speaker and how it is connected, ordered by room.
+    pub fn network(&self) -> &[NetworkNode] {
+        &self.network
+    }
+
+    /// What a speaker has said about itself, if it has been asked.
+    pub fn device(&self, speaker: &SpeakerId) -> Option<&Device> {
+        self.devices.get(speaker)
+    }
+
+    /// Asks a speaker for its own details, unless it has already answered.
+    pub fn load_device(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
+        if matches!(
+            self.devices.get(speaker),
+            Some(Device::Loading | Device::Ready(_))
+        ) {
+            return;
+        }
+        let address = self
+            .network
+            .iter()
+            .find(|node| &node.id == speaker)
+            .and_then(|node| node.ip.clone());
+        let (Some(address), true) = (address, self.online) else {
+            self.devices.insert(speaker.clone(), Device::Unavailable);
+            cx.notify();
+            return;
+        };
+
+        self.devices.insert(speaker.clone(), Device::Loading);
+        cx.notify();
+        let speaker = speaker.clone();
+        cx.spawn(async move |this, cx| {
+            let download = cx
+                .background_executor()
+                .spawn(async move { http::get(&network::device_description_url(&address)) });
+            let device = match download.await {
+                Ok(bytes) => {
+                    Device::Ready(network::device_details(&String::from_utf8_lossy(&bytes)))
+                }
+                Err(error) => {
+                    tracing::debug!("could not read a device description: {error:#}");
+                    Device::Unavailable
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.devices.insert(speaker, device);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a speaker's details in place without asking it, for UI tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_device(&mut self, speaker: SpeakerId, details: DeviceDetails) {
+        self.devices.insert(speaker, Device::Ready(details));
+    }
+
     /// The artwork for a room's current track, once it has downloaded.
     pub fn artwork(&self, room: &Room) -> Option<Arc<Image>> {
-        match self.artwork.get(room.art_url.as_deref()?)? {
+        self.image(room.art_url.as_deref())
+    }
+
+    /// The image at a URL the household knows about, once it has downloaded.
+    pub fn image(&self, url: Option<&str>) -> Option<Arc<Image>> {
+        match self.artwork.get(url?)? {
             Artwork::Ready(image) => Some(image.clone()),
             Artwork::Loading | Artwork::Unavailable => None,
         }
+    }
+
+    /// Puts a library in place without asking any speaker, for UI tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_library(&mut self, library: Library) {
+        self.library = Some(library);
+    }
+
+    /// Puts network details in place without asking any speaker, for UI tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_network(&mut self, network: Vec<NetworkNode>) {
+        self.network = network;
     }
 
     /// Sends a command to the speakers, updating local state straight away so
     /// the UI responds before the speaker confirms. The worker's next update
     /// replaces the guess with what actually happened.
     pub fn send(&mut self, command: Command, cx: &mut Context<Self>) {
-        if !matches!(command, Command::Refresh) {
+        // Background reads say nothing about whether the last action worked.
+        let background = matches!(
+            command,
+            Command::Refresh | Command::LoadMedia | Command::LoadNetwork
+        );
+        if !background {
             self.notice = None;
         }
 
@@ -126,6 +241,10 @@ impl Household {
             Command::Rediscover => {
                 self.connection = Connection::Searching;
                 self.rooms.clear();
+                // A new search may find a different household.
+                self.library = None;
+                self.network.clear();
+                self.devices.clear();
             }
             Command::TogglePlayback(id) => {
                 if let Some(room) = self.room_mut(id) {
@@ -151,7 +270,12 @@ impl Household {
             Command::Join { speaker, .. } | Command::Leave(speaker) => {
                 self.regrouping.insert(speaker.clone());
             }
-            Command::Refresh | Command::Next(_) | Command::Previous(_) => {}
+            Command::Refresh
+            | Command::Next(_)
+            | Command::Previous(_)
+            | Command::PlayMedia { .. }
+            | Command::LoadMedia
+            | Command::LoadNetwork => {}
         }
 
         self.sonos.send(command);
@@ -174,6 +298,11 @@ impl Household {
                 self.connection = Connection::Unavailable(message);
                 self.rooms.clear();
             }
+            Update::Media(library) => {
+                self.library = Some(library);
+                self.load_artwork(cx);
+            }
+            Update::Network(network) => self.network = network,
             Update::CommandFailed(message) => {
                 self.notice = Some(message);
                 self.regrouping.clear();
@@ -185,10 +314,18 @@ impl Household {
     /// Starts downloading artwork for tracks not seen before, and forgets
     /// artwork no room is showing any more.
     fn load_artwork(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.iter().flat_map(|library| {
+            library
+                .favourites
+                .iter()
+                .chain(&library.playlists)
+                .filter_map(|item| item.art_url.as_deref())
+        });
         let wanted: HashSet<&str> = self
             .rooms
             .iter()
             .filter_map(|room| room.art_url.as_deref())
+            .chain(library)
             .collect();
         self.artwork.retain(|url, _| wanted.contains(url.as_str()));
 
@@ -198,6 +335,9 @@ impl Household {
             .map(str::to_owned)
             .collect();
 
+        if !self.online {
+            return;
+        }
         for url in missing {
             self.artwork.insert(url.clone(), Artwork::Loading);
             cx.spawn(async move |this, cx| {

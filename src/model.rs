@@ -34,10 +34,29 @@ impl Transport {
     }
 }
 
+/// Where a room's audio is coming from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// A track or stream: anything with a title of its own.
+    #[default]
+    Track,
+    /// The line-in socket of the speaker with this ID.
+    LineIn(SpeakerId),
+    Tv,
+    AirPlay,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NowPlaying {
     pub title: String,
     pub subtitle: Option<String>,
+    pub source: Source,
+}
+
+impl NowPlaying {
+    pub fn is_line_in(&self) -> bool {
+        matches!(self.source, Source::LineIn(_))
+    }
 }
 
 impl NowPlaying {
@@ -58,31 +77,73 @@ impl NowPlaying {
                 .map(str::to_owned)
         };
 
+        // The URI says where the audio comes from, whatever it is called.
+        let source = match uri.and_then(|uri| uri.split_once(':')) {
+            Some(("x-sonos-htastream", _)) => Source::Tv,
+            Some(("x-sonos-vli", _)) => Source::AirPlay,
+            Some(("x-rincon-stream", rest)) => {
+                // The speaker's ID, without the stream number some speakers
+                // add after it ("RINCON_…:0").
+                let id = rest
+                    .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+                    .next()
+                    .unwrap_or(rest);
+                Source::LineIn(SpeakerId(id.to_owned()))
+            }
+            _ => Source::Track,
+        };
+
+        // A line-in can be given a name in the Sonos app ("Turntable"), which
+        // arrives as the title; other streams of this kind have none.
         if let Some(title) = clean(title) {
             return Some(Self {
                 title,
                 subtitle: clean(artist).or_else(|| clean(album)),
+                source,
             });
         }
-
-        let source = match uri?.split_once(':')?.0 {
-            "x-sonos-htastream" => "TV",
-            "x-rincon-stream" => "Line-In",
-            "x-sonos-vli" => "AirPlay",
-            _ => return None,
+        let title = match source {
+            Source::Tv => "TV",
+            Source::LineIn(_) => GENERIC_LINE_IN,
+            Source::AirPlay => "AirPlay",
+            Source::Track => return None,
         };
         Some(Self {
-            title: source.to_owned(),
+            title: title.to_owned(),
             subtitle: None,
+            source,
         })
     }
+
+    /// Says which speaker a line-in is plugged into.
+    ///
+    /// An unnamed line-in takes the speaker's name ("Record Player"), which
+    /// says more than "Line-In" does. One the user has named keeps its name,
+    /// with the speaker's alongside.
+    pub fn named_after(mut self, speaker_name: Option<&str>) -> Self {
+        if let (Source::LineIn(_), Some(speaker)) = (&self.source, speaker_name) {
+            if self.title == GENERIC_LINE_IN {
+                self.title = speaker.to_owned();
+                self.subtitle = Some("Line-in".to_owned());
+            } else if self.subtitle.is_none() {
+                self.subtitle = Some(format!("Line-in · {speaker}"));
+            }
+        }
+        self
+    }
 }
+
+/// What an unnamed line-in is called.
+const GENERIC_LINE_IN: &str = "Line-In";
 
 /// A speaker as the listener knows it: one named room.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: SpeakerId,
     pub name: String,
+    /// The model name as the speaker reports it, such as "Sonos Era 100".
+    /// Empty when it is not known.
+    pub model: String,
 }
 
 impl Member {
@@ -90,7 +151,13 @@ impl Member {
         Self {
             id: SpeakerId(id.into()),
             name: name.into(),
+            model: String::new(),
         }
+    }
+
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = model.into();
+        self
     }
 }
 
@@ -168,33 +235,13 @@ pub fn art_url(speaker_ip: &str, album_art_uri: Option<&str>) -> Option<String> 
     }
 }
 
-/// Finds the speakers a household hides from its room list, given the
-/// response to a `GetZoneGroupState` request.
-///
-/// The second speaker of a stereo pair, and the surrounds and sub bonded to a
-/// soundbar, are part of another speaker's room. Sonos marks them
-/// `Invisible="1"` in the topology. They must not be offered for grouping:
-/// they follow the speaker they are bonded to.
-pub fn hidden_speakers(zone_group_state: &str) -> Vec<SpeakerId> {
-    // The topology is an XML document escaped inside the SOAP response.
-    let xml = zone_group_state
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&");
-
-    fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-        let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
-        let end = tag[start..].find('"')?;
-        Some(&tag[start..start + end])
-    }
-
-    xml.split('<')
-        .filter(|tag| tag.starts_with("ZoneGroupMember ") || tag.starts_with("Satellite "))
-        .filter(|tag| attribute(tag, "Invisible") == Some("1"))
-        .filter_map(|tag| attribute(tag, "UUID"))
-        .map(|uuid| SpeakerId(uuid.to_owned()))
-        .collect()
+/// A speaker's room name, without the UUID `sonos-sdk` appends to tell apart
+/// speakers that share one.
+pub fn room_name(speaker_name: &str) -> &str {
+    speaker_name
+        .split_once(" (uuid:")
+        .map_or(speaker_name, |(room, _)| room)
+        .trim()
 }
 
 /// Orders a room's members for display: the coordinator, then the rest by name.
@@ -204,9 +251,7 @@ pub fn hidden_speakers(zone_group_state: &str) -> Vec<SpeakerId> {
 /// dropped.
 pub fn members(coordinator: Member, others: impl IntoIterator<Item = Member>) -> Vec<Member> {
     fn tidy(mut member: Member) -> Member {
-        if let Some((room, _)) = member.name.split_once(" (uuid:") {
-            member.name = room.trim().to_owned();
-        }
+        member.name = room_name(&member.name).to_owned();
         member
     }
 
@@ -281,6 +326,7 @@ mod tests {
             Some(NowPlaying {
                 title: "Song".into(),
                 subtitle: Some("Artist".into()),
+                source: Source::Track,
             })
         );
 
@@ -303,6 +349,44 @@ mod tests {
             line_in.map(|playing| playing.title).as_deref(),
             Some("Line-In")
         );
+    }
+
+    #[test]
+    fn line_in_remembers_whose_socket_it_is() {
+        let playing = NowPlaying::from_metadata(None, None, None, Some("x-rincon-stream:RINCON_P"))
+            .expect("line-in is recognised");
+        assert_eq!(playing.source, Source::LineIn(SpeakerId("RINCON_P".into())));
+        assert!(playing.is_line_in());
+        // Some speakers add a stream number after the ID.
+        let numbered =
+            NowPlaying::from_metadata(None, None, None, Some("x-rincon-stream:RINCON_P:0"))
+                .expect("line-in is recognised");
+        assert_eq!(numbered.source, playing.source);
+
+        let named = playing.clone().named_after(Some("Record Player"));
+        assert_eq!(named.title, "Record Player");
+        assert_eq!(named.subtitle.as_deref(), Some("Line-in"));
+        // An unknown speaker leaves the generic name in place.
+        assert_eq!(playing.clone().named_after(None), playing);
+
+        // A line-in named in the Sonos app keeps that name.
+        let turntable = NowPlaying::from_metadata(
+            Some("Turntable"),
+            None,
+            None,
+            Some("x-rincon-stream:RINCON_P"),
+        )
+        .expect("line-in is recognised");
+        assert!(turntable.is_line_in());
+        let turntable = turntable.named_after(Some("Record Player"));
+        assert_eq!(turntable.title, "Turntable");
+        assert_eq!(
+            turntable.subtitle.as_deref(),
+            Some("Line-in · Record Player")
+        );
+
+        let track = NowPlaying::from_metadata(Some("Song"), None, None, None).expect("a track");
+        assert_eq!(track.clone().named_after(Some("Record Player")), track);
     }
 
     #[test]
@@ -378,25 +462,6 @@ mod tests {
         );
         assert_eq!(art_url("192.168.1.20", Some("  ")), None);
         assert_eq!(art_url("192.168.1.20", None), None);
-    }
-
-    #[test]
-    fn hidden_speakers_are_read_from_escaped_topology() {
-        let response = concat!(
-            "<ZoneGroupState>&lt;ZoneGroupState&gt;&lt;ZoneGroups&gt;",
-            "&lt;ZoneGroup Coordinator=&quot;RINCON_A&quot; ID=&quot;RINCON_A:1&quot;&gt;",
-            "&lt;ZoneGroupMember UUID=&quot;RINCON_A&quot; ZoneName=&quot;Kitchen&quot;/&gt;",
-            "&lt;ZoneGroupMember UUID=&quot;RINCON_B&quot; ZoneName=&quot;Kitchen&quot; Invisible=&quot;1&quot;/&gt;",
-            "&lt;ZoneGroupMember UUID=&quot;RINCON_C&quot; ZoneName=&quot;Lounge&quot;&gt;",
-            "&lt;Satellite UUID=&quot;RINCON_D&quot; Invisible=&quot;1&quot; ZoneName=&quot;Lounge&quot;/&gt;",
-            "&lt;/ZoneGroupMember&gt;&lt;/ZoneGroup&gt;&lt;/ZoneGroups&gt;&lt;/ZoneGroupState&gt;",
-            "</ZoneGroupState>",
-        );
-        assert_eq!(
-            hidden_speakers(response),
-            [SpeakerId("RINCON_B".into()), SpeakerId("RINCON_D".into())]
-        );
-        assert!(hidden_speakers("not xml at all").is_empty());
     }
 
     #[test]

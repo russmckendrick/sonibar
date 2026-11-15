@@ -12,10 +12,12 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
-use sonos_sdk::{Group, PlaybackState, SonosSystem, SpeakerId as SdkSpeakerId};
+use sonos_sdk::{Group, PlaybackState, SeekTarget, SonosSystem, SpeakerId as SdkSpeakerId};
 
 use crate::http;
+use crate::media::{self, Library, MediaItem};
 use crate::model::{self, Member, NowPlaying, Room, SpeakerId, Transport};
+use crate::network::{self, NetworkNode};
 
 /// How long to wait before looking for speakers again after finding none.
 const RETRY_INTERVAL: Duration = Duration::from_secs(15);
@@ -43,6 +45,15 @@ pub enum Command {
     },
     /// Takes a speaker out of whatever group it is in.
     Leave(SpeakerId),
+    /// Starts something from the media library in a room.
+    PlayMedia {
+        room: SpeakerId,
+        item: MediaItem,
+    },
+    /// Reads the household's favourites and playlists.
+    LoadMedia,
+    /// Reads how each speaker is connected.
+    LoadNetwork,
 }
 
 /// Something the UI should show.
@@ -52,6 +63,8 @@ pub enum Update {
     Rooms(Vec<Room>),
     Unavailable(String),
     CommandFailed(String),
+    Media(Library),
+    Network(Vec<NetworkNode>),
 }
 
 /// What wakes the worker: a user command, or a speaker reporting a change.
@@ -175,6 +188,9 @@ struct Session {
     /// themselves. Bonding changes rarely, so this is read when the session
     /// starts and whenever the topology changes.
     hidden: HashSet<SpeakerId>,
+    /// Every speaker's network details, and whether the UI has seen them.
+    network: Vec<NetworkNode>,
+    network_sent: bool,
 }
 
 impl Session {
@@ -202,6 +218,8 @@ impl Session {
             watches: Vec::new(),
             watched: BTreeSet::new(),
             hidden: HashSet::new(),
+            network: Vec::new(),
+            network_sent: false,
         })
     }
 
@@ -217,6 +235,13 @@ impl Session {
             if updates.send_blocking(Update::Rooms(rooms)).is_err() {
                 return SessionEnd::Shutdown;
             }
+            if !self.network_sent {
+                self.network_sent = true;
+                let update = Update::Network(self.network.clone());
+                if updates.send_blocking(update).is_err() {
+                    return SessionEnd::Shutdown;
+                }
+            }
 
             let Ok(first) = inbox.recv() else {
                 return SessionEnd::Shutdown;
@@ -229,6 +254,19 @@ impl Session {
                     Message::SpeakerChanged => {}
                     Message::Command(Command::Rediscover) => return SessionEnd::Rediscover,
                     Message::Command(Command::Refresh) => fresh = true,
+                    Message::Command(Command::LoadNetwork) => self.read_topology(),
+                    Message::Command(Command::LoadMedia) => {
+                        let update = match self.library() {
+                            Ok(library) => Update::Media(library),
+                            Err(error) => {
+                                tracing::warn!("could not read the media library: {error:#}");
+                                Update::CommandFailed(describe_failure(&Command::LoadMedia))
+                            }
+                        };
+                        if updates.send_blocking(update).is_err() {
+                            return SessionEnd::Shutdown;
+                        }
+                    }
                     Message::Command(command) => {
                         let regroups = matches!(command, Command::Join { .. } | Command::Leave(_));
                         let result = self.execute(&command);
@@ -253,7 +291,8 @@ impl Session {
 
     fn execute(&self, command: &Command) -> Result<()> {
         match command {
-            Command::Refresh | Command::Rediscover => {}
+            Command::Refresh | Command::Rediscover | Command::LoadMedia | Command::LoadNetwork => {}
+            Command::PlayMedia { room, item } => self.play(room, item)?,
             Command::TogglePlayback(room) => {
                 let coordinator = self.coordinator(room)?;
                 let playing = coordinator
@@ -286,6 +325,88 @@ impl Session {
         Ok(())
     }
 
+    /// Plays a library item in a room.
+    ///
+    /// A single stream replaces what the room is playing. A collection is
+    /// added to the room's queue, after the current track and without
+    /// discarding what was already queued, and playback jumps to it.
+    fn play(&self, room: &SpeakerId, item: &MediaItem) -> Result<()> {
+        let coordinator = self.coordinator(room)?;
+        if item.collection {
+            let added = coordinator.add_uri_to_queue(&item.uri, &item.metadata, 0, true)?;
+            let queue = format!("x-rincon-queue:{}#0", coordinator.id.as_str());
+            coordinator.set_av_transport_uri(&queue, "")?;
+            coordinator.seek(SeekTarget::Track(added.first_track_number_enqueued))?;
+        } else {
+            coordinator.set_av_transport_uri(&item.uri, &item.metadata)?;
+        }
+        coordinator.play()?;
+        Ok(())
+    }
+
+    /// Reads the household's favourites and saved playlists. Any speaker can
+    /// answer; they all hold the same library.
+    fn library(&self) -> Result<Library> {
+        let speaker = self
+            .system
+            .speakers()
+            .into_iter()
+            .find(|speaker| model::plays_audio(&speaker.model_name))
+            .ok_or_else(|| anyhow!("there is no speaker to ask"))?;
+        let ip = speaker.ip.to_string();
+
+        let favourites = media::items(&http::browse(&ip, media::FAVOURITES)?, &ip);
+        // Playlists are optional: a household without any still has favourites.
+        let playlists = http::browse(&ip, media::PLAYLISTS)
+            .map(|response| media::items(&response, &ip))
+            .unwrap_or_default();
+        Ok(Library {
+            favourites,
+            playlists,
+        })
+    }
+
+    /// Reads which speakers exist, how they are connected, and which are
+    /// bonded into another speaker's room.
+    fn read_topology(&mut self) {
+        let Some(speaker) = self.system.speakers().into_iter().next() else {
+            return;
+        };
+        match http::zone_group_state(&speaker.ip.to_string()) {
+            Ok(state) => {
+                // The state manager knows every device discovery found,
+                // including the bonded ones that are not rooms.
+                let models: std::collections::HashMap<String, String> = self
+                    .system
+                    .state_manager()
+                    .speaker_infos()
+                    .into_iter()
+                    .map(|info| (info.id.as_str().to_owned(), info.model_name))
+                    .collect();
+                let mut nodes = network::nodes(&state);
+                for node in &mut nodes {
+                    node.model = models
+                        .get(&node.id.0)
+                        .filter(|model| !model.is_empty())
+                        .cloned();
+                }
+                // Network equipment is not a speaker, but it is very much
+                // part of the network, so it stays in this list.
+                network::sort(&mut nodes);
+                self.hidden = nodes
+                    .iter()
+                    .filter(|node| node.bonded)
+                    .map(|node| node.id.clone())
+                    .collect();
+                self.network = nodes;
+                self.network_sent = false;
+            }
+            // Keep the previous answer: bonded speakers then show up as
+            // extra members at worst.
+            Err(error) => tracing::debug!("could not read the topology: {error:#}"),
+        }
+    }
+
     fn group(&self, room: &SpeakerId) -> Result<Group> {
         self.system
             .group_for_speaker(&sdk_id(room))
@@ -315,7 +436,7 @@ impl Session {
 
         let mut rooms: Vec<Room> = groups
             .iter()
-            .filter_map(|group| room_from_group(group, &self.hidden, fresh))
+            .filter_map(|group| self.room(group, fresh))
             .collect();
         model::sort_rooms(&mut rooms);
         rooms
@@ -333,14 +454,7 @@ impl Session {
             return;
         }
 
-        if let Some(coordinator) = groups.iter().find_map(Group::coordinator) {
-            match http::zone_group_state(&coordinator.ip.to_string()) {
-                Ok(state) => self.hidden = model::hidden_speakers(&state).into_iter().collect(),
-                // Keep the previous answer: bonded speakers then show up as
-                // extra members at worst.
-                Err(error) => tracing::debug!("could not read bonded speakers: {error:#}"),
-            }
-        }
+        self.read_topology();
 
         let mut watches: Vec<Box<dyn Any>> = Vec::new();
         let mut keep = |watch: Result<Box<dyn Any>, sonos_sdk::SdkError>| match watch {
@@ -388,53 +502,73 @@ fn sdk_id(speaker: &SpeakerId) -> SdkSpeakerId {
     SdkSpeakerId::new(speaker.0.clone())
 }
 
-fn room_from_group(group: &Group, hidden: &HashSet<SpeakerId>, fresh: bool) -> Option<Room> {
-    let coordinator = group.coordinator()?;
-    if !model::plays_audio(&coordinator.model_name) {
-        return None;
-    }
+impl Session {
+    fn room(&self, group: &Group, fresh: bool) -> Option<Room> {
+        let coordinator = group.coordinator()?;
+        if !model::plays_audio(&coordinator.model_name) {
+            return None;
+        }
 
-    let member =
-        |speaker: &sonos_sdk::Speaker| Member::new(speaker.id.as_str(), speaker.name.clone());
-    let others = group
-        .members()
-        .into_iter()
-        .filter(|speaker| speaker.id != coordinator.id)
-        .map(|speaker| member(&speaker))
-        .filter(|member| !hidden.contains(&member.id));
-    let members = model::members(member(&coordinator), others);
+        let member = |speaker: &sonos_sdk::Speaker| {
+            Member::new(speaker.id.as_str(), speaker.name.clone())
+                .with_model(speaker.model_name.clone())
+        };
+        let others = group
+            .members()
+            .into_iter()
+            .filter(|speaker| speaker.id != coordinator.id)
+            .map(|speaker| member(&speaker))
+            .filter(|member| !self.hidden.contains(&member.id));
+        let members = model::members(member(&coordinator), others);
 
-    let state = read(
-        fresh,
-        || coordinator.playback_state.get(),
-        || coordinator.playback_state.fetch(),
-    );
-    let track = read(
-        fresh,
-        || coordinator.current_track.get(),
-        || coordinator.current_track.fetch(),
-    );
-    let volume = read(fresh, || group.volume.get(), || group.volume.fetch());
-    let muted = read(fresh, || group.mute.get(), || group.mute.fetch());
+        let state = read(
+            fresh,
+            || coordinator.playback_state.get(),
+            || coordinator.playback_state.fetch(),
+        );
+        let track = read(
+            fresh,
+            || coordinator.current_track.get(),
+            || coordinator.current_track.fetch(),
+        );
+        let volume = read(fresh, || group.volume.get(), || group.volume.fetch());
+        let muted = read(fresh, || group.mute.get(), || group.mute.fetch());
 
-    Some(Room {
-        id: SpeakerId(coordinator.id.as_str().to_owned()),
-        members,
-        transport: state.as_ref().map(transport).unwrap_or_default(),
-        art_url: track.as_ref().and_then(|track| {
-            model::art_url(&coordinator.ip.to_string(), track.album_art_uri.as_deref())
-        }),
-        now_playing: track.and_then(|track| {
+        if let Some(track) = &track {
+            // The scheme alone: enough to see what kind of source this is.
+            let scheme = track.uri.as_deref().and_then(|uri| uri.split(':').next());
+            tracing::debug!(room = %coordinator.name, ?scheme, "current source");
+        }
+        let now_playing = track.as_ref().and_then(|track| {
             NowPlaying::from_metadata(
                 track.title.as_deref(),
                 track.artist.as_deref(),
                 track.album.as_deref(),
                 track.uri.as_deref(),
             )
-        }),
-        volume: volume.map_or(0, |volume| volume.0.min(100) as u8),
-        muted: muted.is_some_and(|muted| muted.0),
-    })
+        });
+        // A line-in is named after the speaker it is plugged into.
+        let now_playing = now_playing.map(|playing| {
+            let socket = match &playing.source {
+                model::Source::LineIn(id) => self.system.speaker_by_id(&sdk_id(id)),
+                _ => None,
+            };
+            let name = socket.map(|speaker| model::room_name(&speaker.name).to_owned());
+            playing.named_after(name.as_deref())
+        });
+
+        Some(Room {
+            id: SpeakerId(coordinator.id.as_str().to_owned()),
+            members,
+            transport: state.as_ref().map(transport).unwrap_or_default(),
+            art_url: track.as_ref().and_then(|track| {
+                model::art_url(&coordinator.ip.to_string(), track.album_art_uri.as_deref())
+            }),
+            now_playing,
+            volume: volume.map_or(0, |volume| volume.0.min(100) as u8),
+            muted: muted.is_some_and(|muted| muted.0),
+        })
+    }
 }
 
 /// Reads a property, preferring the network when `fresh` and the cache
@@ -470,6 +604,9 @@ fn describe_failure(command: &Command) -> String {
         Command::SetMuted(..) => "change mute",
         Command::Join { .. } => "group those rooms",
         Command::Leave(_) => "ungroup that room",
+        Command::PlayMedia { .. } => "play that",
+        Command::LoadMedia => "read your favourites",
+        Command::LoadNetwork => "read the network details",
     };
     format!("Couldn't {action}. The speaker may be offline or have nothing queued.")
 }

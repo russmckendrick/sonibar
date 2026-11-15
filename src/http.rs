@@ -37,25 +37,94 @@ pub fn get(url: &str) -> Result<Vec<u8>> {
 /// Asks a speaker for the household's group topology, returning the SOAP
 /// response body. Blocks; call from a background thread.
 pub fn zone_group_state(speaker_ip: &str) -> Result<String> {
-    const BODY: &str = concat!(
-        r#"<?xml version="1.0" encoding="utf-8"?>"#,
-        r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" "#,
-        r#"s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>"#,
-        r#"<u:GetZoneGroupState xmlns:u="urn:schemas-upnp-org:service:ZoneGroupTopology:1"/>"#,
-        r#"</s:Body></s:Envelope>"#,
-    );
+    soap(
+        speaker_ip,
+        "ZoneGroupTopology/Control",
+        "urn:schemas-upnp-org:service:ZoneGroupTopology:1",
+        "GetZoneGroupState",
+        "",
+    )
+}
 
-    let url = format!("http://{speaker_ip}:1400/ZoneGroupTopology/Control");
+/// Lists the children of a ContentDirectory object, such as the household's
+/// favourites, returning the SOAP response body. Blocks; call from a
+/// background thread.
+pub fn browse(speaker_ip: &str, object_id: &str) -> Result<String> {
+    let arguments = format!(
+        "<ObjectID>{object_id}</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>\
+         <Filter>*</Filter><StartingIndex>0</StartingIndex>\
+         <RequestedCount>200</RequestedCount><SortCriteria></SortCriteria>"
+    );
+    soap(
+        speaker_ip,
+        "MediaServer/ContentDirectory/Control",
+        "urn:schemas-upnp-org:service:ContentDirectory:1",
+        "Browse",
+        &arguments,
+    )
+}
+
+/// Wraps one UPnP action call in its SOAP envelope.
+fn envelope(service: &str, action: &str, arguments: &str) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" "#,
+            r#"s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>"#,
+            r#"<u:{action} xmlns:u="{service}">{arguments}</u:{action}>"#,
+            r#"</s:Body></s:Envelope>"#,
+        ),
+        action = action,
+        service = service,
+        arguments = arguments,
+    )
+}
+
+/// Calls one UPnP action on a speaker. `arguments` is the action's argument
+/// elements, already XML.
+fn soap(
+    speaker_ip: &str,
+    path: &str,
+    service: &str,
+    action: &str,
+    arguments: &str,
+) -> Result<String> {
+    let body = envelope(service, action, arguments);
+
+    let url = format!("http://{speaker_ip}:1400/{path}");
     agent()
         .post(&url)
         .header("Content-Type", r#"text/xml; charset="utf-8""#)
-        .header(
-            "SOAPACTION",
-            r#""urn:schemas-upnp-org:service:ZoneGroupTopology:1#GetZoneGroupState""#,
-        )
-        .send(BODY)
-        .with_context(|| format!("POST {url} failed"))?
+        .header("SOAPACTION", format!("\"{service}#{action}\""))
+        .send(body)
+        .with_context(|| format!("{action} on {url} failed"))?
         .body_mut()
         .read_to_string()
-        .with_context(|| format!("reading {url} failed"))
+        .with_context(|| format!("reading {action} from {url} failed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::envelope;
+
+    #[test]
+    fn envelope_is_one_well_formed_line() {
+        let body = envelope(
+            "urn:schemas-upnp-org:service:ContentDirectory:1",
+            "Browse",
+            "<ObjectID>FV:2</ObjectID>",
+        );
+        assert_eq!(
+            body,
+            concat!(
+                r#"<?xml version="1.0" encoding="utf-8"?>"#,
+                r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" "#,
+                r#"s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>"#,
+                r#"<u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">"#,
+                "<ObjectID>FV:2</ObjectID></u:Browse></s:Body></s:Envelope>",
+            )
+        );
+        // A stray backslash or line break would make speakers reject it.
+        assert!(!body.contains('\\') && !body.contains('\n'));
+    }
 }

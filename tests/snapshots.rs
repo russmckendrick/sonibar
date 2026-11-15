@@ -20,7 +20,9 @@ use gpui_kit::{
 };
 use sonibar::assets::AppAssets;
 use sonibar::household::Household;
-use sonibar::model::{Connection, Member, NowPlaying, Room, SpeakerId, Transport};
+use sonibar::media::{Library, MediaItem};
+use sonibar::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
+use sonibar::network::{DeviceDetails, NetworkNode};
 use sonibar::settings::{Appearance, Settings};
 use sonibar::theme::{THEMES, ThemeId};
 use sonibar::ui::{self, PopoverView};
@@ -43,7 +45,13 @@ fn main() {
     let mut shots: Vec<(ThemeId, State)> =
         THEMES.into_iter().map(|theme| (theme, rooms())).collect();
     for theme in [ThemeId::System, ThemeId::CatppuccinMocha] {
-        shots.extend([(theme, grouping()), (theme, settings())]);
+        shots.extend([
+            (theme, grouping()),
+            (theme, settings()),
+            (theme, page("media", Click::Media)),
+            (theme, page("network", Click::Network)),
+            (theme, page("network-details", Click::Node("E"))),
+        ]);
     }
     shots.extend([
         (ThemeId::System, searching()),
@@ -61,6 +69,10 @@ fn main() {
 enum Click {
     Group(usize),
     Settings,
+    Media,
+    Network,
+    /// The network page, with this speaker's details opened.
+    Node(&'static str),
 }
 
 struct State {
@@ -91,6 +103,22 @@ fn render(theme: ThemeId, state: State, path: &Path) {
     let (window, _) = cx
         .update(|cx| {
             let (household, _log) = Household::fixture(state.connection, state.rooms, cx);
+            household.update(cx, |household, _| {
+                household.set_library(sample_library());
+                household.set_network(sample_network());
+                household.set_device(
+                    SpeakerId("E".into()),
+                    DeviceDetails {
+                        version: Some("16.3".into()),
+                        hardware: Some("1.36.1.10-2.2".into()),
+                        model_number: Some("S19".into()),
+                        series: Some("A101".into()),
+                        serial: Some("00-11-22-33-44-55:7".into()),
+                        mac: Some("00:11:22:33:44:55".into()),
+                        memory_mb: Some(1024),
+                    },
+                );
+            });
             let height = ui::preferred_height(household.read(cx)) + state.extra_height;
             let dark = Appearance::palette(cx).dark;
             let options = WindowOptions {
@@ -113,6 +141,12 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         match state.click {
             Some(Click::Group(index)) => window.click(("group", index), cx),
             Some(Click::Settings) => window.click("settings", cx),
+            Some(Click::Media) => window.click("media", cx),
+            Some(Click::Network) => window.click("network", cx),
+            Some(Click::Node(id)) => {
+                window.click("network", cx);
+                window.click(format!("node-{id}"), cx);
+            }
             None => {}
         }
         window.render_frame(cx);
@@ -162,45 +196,66 @@ impl Render for Backdrop {
 }
 
 fn sample_rooms() -> Vec<Room> {
-    let room =
-        |members: &[(&str, &str)], transport, playing: Option<(&str, &str)>, volume, muted| Room {
-            id: SpeakerId(members[0].0.to_owned()),
-            members: members
-                .iter()
-                .map(|(id, name)| Member::new(*id, *name))
-                .collect(),
-            transport,
-            now_playing: playing.map(|(title, artist)| NowPlaying {
-                title: title.to_owned(),
-                subtitle: Some(artist.to_owned()),
-            }),
-            art_url: None,
-            volume,
-            muted,
-        };
+    let room = |members: &[(&str, &str, &str)], transport, now_playing, volume, muted| Room {
+        id: SpeakerId(members[0].0.to_owned()),
+        members: members
+            .iter()
+            .map(|(id, name, model)| Member::new(*id, *name).with_model(*model))
+            .collect(),
+        transport,
+        now_playing,
+        art_url: None,
+        volume,
+        muted,
+    };
+    let track = |title: &str, artist: &str| {
+        Some(NowPlaying {
+            title: title.to_owned(),
+            subtitle: Some(artist.to_owned()),
+            source: Source::Track,
+        })
+    };
+    let line_in = Some(NowPlaying {
+        title: "Record Player".to_owned(),
+        subtitle: Some("Line-in".to_owned()),
+        source: Source::LineIn(SpeakerId("G".into())),
+    });
 
     let mut rooms = vec![
         room(
-            &[("A", "Bathroom")],
+            &[("A", "Bathroom", "Sonos One")],
             Transport::Paused,
-            Some(("Song", "Artist")),
+            track("Song", "Artist"),
             30,
             false,
         ),
-        room(&[("B", "Bedroom")], Transport::Stopped, None, 4, true),
         room(
-            &[("C", "Dining Room"), ("D", "Kitchen"), ("E", "Living Room")],
+            &[("B", "Bedroom", "Sonos Era 100")],
+            Transport::Stopped,
+            None,
+            4,
+            true,
+        ),
+        room(
+            &[
+                ("C", "Dining Room", "Sonos Play:5"),
+                ("D", "Kitchen", "Sonos Play:1"),
+                ("E", "Living Room", "Sonos Arc"),
+            ],
             Transport::Playing,
-            Some((
-                "A Rather Long Track Title That Will Not Fit On One Line",
-                "An Artist",
-            )),
+            line_in,
             62,
             false,
         ),
-        room(&[("F", "Office")], Transport::Stopped, None, 18, false),
         room(
-            &[("G", "Record Player")],
+            &[("F", "Office", "Sonos Move")],
+            Transport::Stopped,
+            None,
+            18,
+            false,
+        ),
+        room(
+            &[("G", "Record Player", "Sonos Port")],
             Transport::Stopped,
             None,
             33,
@@ -209,6 +264,56 @@ fn sample_rooms() -> Vec<Room> {
     ];
     sonibar::model::sort_rooms(&mut rooms);
     rooms
+}
+
+fn sample_library() -> Library {
+    let item = |title: &str, description: &str, collection| MediaItem {
+        title: title.to_owned(),
+        description: Some(description.to_owned()),
+        art_url: None,
+        uri: String::new(),
+        metadata: String::new(),
+        collection,
+    };
+    Library {
+        favourites: vec![
+            item("Morning Radio", "TuneIn", false),
+            item("Dinner Jazz", "Apple Music", true),
+            item("An Album With A Fairly Long Name", "Spotify", true),
+        ],
+        playlists: vec![item("Saturday", "Sonos playlist", true)],
+    }
+}
+
+fn sample_network() -> Vec<NetworkNode> {
+    let node =
+        |id: &str, room: &str, model: &str, host: u8, wired, frequency, bonded| NetworkNode {
+            id: SpeakerId(id.to_owned()),
+            room: room.to_owned(),
+            model: Some(model.to_owned()),
+            ip: Some(format!("192.168.1.{host}")),
+            software: Some("86.11-82170".to_owned()),
+            wired,
+            frequency_mhz: Some(frequency),
+            bonded,
+            role: None,
+            battery: None,
+            generation: Some("S2".to_owned()),
+            microphone: false,
+            airplay: true,
+        };
+    let mut nodes = vec![
+        node("A", "Bathroom", "Sonos One", 21, false, 2437, false),
+        node("B", "Bedroom", "Sonos Era 100", 22, false, 2437, false),
+        node("C", "Dining Room", "Sonos Play:5", 23, true, 2437, false),
+        node("D", "Kitchen", "Sonos Play:1", 24, false, 2437, false),
+        node("D2", "Kitchen", "Sonos Play:1", 25, false, 2437, true),
+        node("E", "A Living Room", "Sonos Arc", 26, true, 2437, false),
+        node("E2", "Living Room", "Sonos Sub", 27, false, 5200, true),
+        node("G", "Record Player", "Sonos Port", 28, true, 2437, false),
+    ];
+    sonibar::network::sort(&mut nodes);
+    nodes
 }
 
 fn rooms() -> State {
@@ -235,6 +340,15 @@ fn settings() -> State {
         name: "settings",
         click: Some(Click::Settings),
         extra_height: 150.0,
+        ..rooms()
+    }
+}
+
+fn page(name: &'static str, click: Click) -> State {
+    State {
+        name,
+        click: Some(click),
+        extra_height: 0.0,
         ..rooms()
     }
 }
