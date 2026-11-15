@@ -370,9 +370,14 @@ impl PopoverView {
                     .rounded(px(12.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.open_speaker(&id, window, cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // A room of several speakers opens all of them.
+                        if single {
+                            this.open_speaker(&id, window, cx);
+                        } else {
+                            this.open_room(&id, window, cx);
+                        }
+                    }))
                     // A room of one speaker shows it here; a room of several
                     // shows them in the boxes beneath.
                     .when(single, |header| {

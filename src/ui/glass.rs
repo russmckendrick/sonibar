@@ -7,7 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     App, BoxShadow, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Rgba, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, black, div, point, px, rgb, white,
 };
 
@@ -58,19 +58,32 @@ impl Glass {
             _ if cfg!(target_os = "linux") => (0.94, 0.6),
             Backdrop::Frosted if palette.dark => (0.72, 0.55),
             Backdrop::Frosted => (0.64, 0.6),
-            Backdrop::Clear if palette.dark => (0.42, 0.42),
+            Backdrop::Clear if palette.dark => (0.48, 0.42),
             Backdrop::Clear => (0.36, 0.46),
         };
 
         let background: Hsla = rgb(palette.background).into();
         let surface: Hsla = rgb(palette.surface).into();
-        let text: Hsla = rgb(palette.text).into();
+        // Text has to be read against the tint mixed with whatever is behind
+        // it, which is not the theme's background any more. A theme's softer
+        // text colours can all but vanish there, so each is strengthened
+        // until it stands out from the likely result.
+        let behind = blend(palette.background, TYPICAL_DESKTOP, tint_opacity);
+        let strongest = if palette.dark { 0xFFFFFF } else { 0x000000 };
+        let readable = |colour: u32, contrast: f32| legible(colour, behind, strongest, contrast);
+        let body = readable(palette.text, TEXT_CONTRAST);
+        let dim = readable(blend(palette.text, palette.background, 0.68), DIM_CONTRAST);
+        let faint = readable(
+            blend(palette.text, palette.background, 0.45),
+            FAINT_CONTRAST,
+        );
+        let text: Hsla = rgb(body).into();
         let accent: Hsla = rgb(palette.accent).into();
 
         Self {
             text,
-            text_dim: mix(palette.text, palette.background, 0.32),
-            text_faint: mix(palette.text, palette.background, 0.55),
+            text_dim: rgb(dim).into(),
+            text_faint: rgb(faint).into(),
             tint: background.opacity(tint_opacity),
             edge: if palette.dark {
                 white().opacity(0.14)
@@ -93,16 +106,54 @@ impl Glass {
     }
 }
 
-/// Blends two `0xRRGGBB` colours: `amount` 0 gives `from`, 1 gives `to`.
-fn mix(from: u32, to: u32, amount: f32) -> Hsla {
-    let (from, to): (Rgba, Rgba) = (rgb(from), rgb(to));
-    Rgba {
-        r: from.r + (to.r - from.r) * amount,
-        g: from.g + (to.g - from.g) * amount,
-        b: from.b + (to.b - from.b) * amount,
-        a: 1.0,
-    }
-    .into()
+/// The least contrast each weight of text is given against the glass. Body
+/// text clears the WCAG AA minimum of 4.5:1 with room to spare; the dimmer
+/// weights are for secondary and incidental text.
+const TEXT_CONTRAST: f32 = 5.2;
+const DIM_CONTRAST: f32 = 3.8;
+const FAINT_CONTRAST: f32 = 2.7;
+
+/// A mid-toned desktop, standing in for whatever is really behind the glass.
+const TYPICAL_DESKTOP: u32 = 0x6E8FB0;
+
+/// Lays one `0xRRGGBB` colour over another at the given opacity.
+fn blend(over: u32, under: u32, opacity: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (over, under) = ((over >> shift) & 0xFF, (under >> shift) & 0xFF);
+        let mixed = over as f32 * opacity + under as f32 * (1.0 - opacity);
+        (mixed.round().clamp(0.0, 255.0) as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// Relative luminance, per WCAG 2.
+fn luminance(colour: u32) -> f32 {
+    let channel = |shift: u32| {
+        let value = ((colour >> shift) & 0xFF) as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// The WCAG contrast ratio between two colours, from 1 (none) to 21.
+fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Moves a colour towards `strongest` only as far as it takes to reach the
+/// wanted contrast against `behind`, so a theme keeps as much of its own
+/// colour as legibility allows.
+fn legible(colour: u32, behind: u32, strongest: u32, wanted: f32) -> u32 {
+    const STEPS: u32 = 20;
+    (0..=STEPS)
+        .map(|step| blend(strongest, colour, step as f32 / STEPS as f32))
+        .find(|candidate| contrast(*candidate, behind) >= wanted)
+        .unwrap_or(strongest)
 }
 
 /// A soft shadow that lifts a surface off the glass beneath it.
@@ -260,6 +311,72 @@ impl MapSelected for Button {
             self.bg(fill)
         } else {
             self.hover(move |style| style.bg(hover))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::THEMES;
+    use gpui_kit::Rgba;
+
+    #[test]
+    fn blending_and_contrast_behave_at_their_limits() {
+        assert_eq!(blend(0xFFFFFF, 0x000000, 1.0), 0xFFFFFF);
+        assert_eq!(blend(0xFFFFFF, 0x000000, 0.0), 0x000000);
+        assert_eq!(blend(0xFF0000, 0x0000FF, 0.5), 0x800080);
+        assert!((contrast(0xFFFFFF, 0x000000) - 21.0).abs() < 0.01);
+        assert!((contrast(0x777777, 0x777777) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_colour_that_is_already_legible_is_left_alone() {
+        assert_eq!(legible(0xEEEEEE, 0x111111, 0xFFFFFF, 4.5), 0xEEEEEE);
+        // One that is not is moved only as far as it needs to go.
+        let lifted = legible(0x555555, 0x444444, 0xFFFFFF, 4.5);
+        assert!(contrast(lifted, 0x444444) >= 4.5);
+        assert!(contrast(blend(0xFFFFFF, lifted, -0.05), 0x444444) < 4.6);
+    }
+
+    #[test]
+    fn every_theme_stays_readable_on_every_backdrop() {
+        let rgb_of = |colour: Hsla| {
+            let colour: Rgba = colour.into();
+            let channel = |value: f32| (value * 255.0).round() as u32;
+            (channel(colour.r) << 16) | (channel(colour.g) << 8) | channel(colour.b)
+        };
+
+        for theme in THEMES {
+            for system_dark in [false, true] {
+                let palette = theme.palette(system_dark);
+                for backdrop in Backdrop::ALL {
+                    let glass = Glass::from_palette(palette, backdrop);
+                    // What the text is actually read against: the tint over
+                    // a mid-toned desktop.
+                    let behind = blend(palette.background, TYPICAL_DESKTOP, glass.tint.a);
+                    let name = format!("{} on {}", theme.name(), backdrop.name());
+
+                    for (what, colour, wanted) in [
+                        ("text", glass.text, TEXT_CONTRAST),
+                        ("dim text", glass.text_dim, DIM_CONTRAST),
+                        ("faint text", glass.text_faint, FAINT_CONTRAST),
+                    ] {
+                        let ratio = contrast(rgb_of(colour), behind);
+                        // Rounding to 8-bit colour can shave a hair off.
+                        assert!(
+                            ratio >= wanted - 0.1,
+                            "{name}: {what} is only {ratio:.2}:1, wanted {wanted}"
+                        );
+                    }
+                    // Dimmer text must still be the dimmer of the two.
+                    assert!(
+                        contrast(rgb_of(glass.text), behind)
+                            >= contrast(rgb_of(glass.text_faint), behind),
+                        "{name}: faint text outshines body text"
+                    );
+                }
+            }
         }
     }
 }

@@ -150,18 +150,23 @@ h1 em { font-style: normal; }
 .picker .seg { width: 260px; max-width: 62%; }
 
 /* ---- the popover, drawn to the app's own measurements ---- */
-.stage { width: 372px; max-width: 100%; justify-self: end; }
+.stage { width: 372px; max-width: 100%; justify-self: end; min-height: 640px; }
 .popover {
   position: relative; overflow: hidden;
+  display: flex; flex-direction: column;
+  height: 472px; transition: height .28s cubic-bezier(.2, .8, .2, 1);
   border-radius: 18px;
   box-shadow: 0 30px 80px -20px rgb(0 0 0 / .45), 0 8px 24px rgb(0 0 0 / .18);
   font-size: 13px; line-height: 1.35;
   user-select: none; -webkit-user-select: none;
 }
 .popover::before { content: ""; position: absolute; inset: 0 0 auto; height: 96px; background: linear-gradient(var(--sheen), transparent); pointer-events: none; }
-.page { position: relative; }
-.page[hidden] { display: none; }
-.head { display: flex; align-items: center; gap: 2px; height: 66px; padding: 0 13px 0 16px; }
+#view, .page { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#view[hidden], .page[hidden] { display: none; }
+.body, .settings { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.body::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; }
+.head { display: flex; flex: none; align-items: center; gap: 2px; height: 66px; padding: 0 12px 0 16px; }
+.head .back { margin: 0 8px 0 -4px; }
 .head .tile { display: grid; place-items: center; width: 32px; height: 32px; margin-right: 10px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 19px; }
 .head .titles { flex: 1; min-width: 0; }
 .head .name { font-size: 15px; font-weight: 600; }
@@ -174,7 +179,8 @@ h1 em { font-style: normal; }
 }
 .ib:hover { background: var(--control-hover); }
 .ib:active { background: var(--control-active); }
-.rooms { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; min-height: 404px; }
+.rooms { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.rooms > * { flex: none; }
 .card { display: flex; flex-direction: column; gap: 8px; padding: 12px; transition: background-color .3s ease, border-color .3s ease; }
 .card.playing { background: var(--accent-wash); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .line { display: flex; align-items: center; gap: 12px; }
@@ -183,7 +189,7 @@ h1 em { font-style: normal; }
 .room .n { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room .s { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; }
 .marquee span { display: inline-block; padding-right: 32px; animation: scroll 16s linear infinite; }
-.card:not(.playing) .marquee span { animation-play-state: paused; }
+.marquee.fits span { animation: none; }
 @keyframes scroll { 0%, 12% { transform: none; } 100% { transform: translateX(-100%); } }
 .transport { display: flex; align-items: center; gap: 2px; flex: none; }
 .toggle { --d: 36px; background: var(--control); }
@@ -196,6 +202,112 @@ h1 em { font-style: normal; }
 .dim { color: var(--text-dim); }
 
 .art { flex: none; width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
+div.art { display: grid; place-items: center; font-size: 20px; }
+div.art.note { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+div.art.idle { font-size: 34px; color: var(--text-dim); }
+.titles-btn { border-radius: 10px; cursor: pointer; }
+.titles-btn:hover { background: var(--control); }
+
+/* group editor */
+.editor { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--panel-edge); }
+.editor .cap { padding: 0 8px 4px; font-size: 11px; color: var(--text-faint); }
+.member { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 8px; border-radius: 9px; font-size: 13px; color: var(--text-dim); text-align: left; }
+.member:hover { background: var(--control); }
+.member[aria-checked="true"] { color: var(--text); }
+.tick { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--text-faint); font-size: 11px; }
+.member[aria-checked="true"] .tick { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.tick.busy { border: 0; }
+.spin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--control-active); border-top-color: var(--text-dim); animation: spin .7s linear infinite; }
+.spin.big { width: 22px; height: 22px; }
+.wait { display: flex; justify-content: center; padding: 24px 0; }
+
+/* media, network and speaker pages */
+.pagebody { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.pagebody > * { flex: none; }
+.sect { padding: 0 4px; font-size: 11px; color: var(--text-dim); }
+.note { padding: 8px 4px 0; font-size: 11px; color: var(--text-faint); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 99px; font-size: 12px; background: var(--control); border: 1px solid var(--panel-edge); }
+.pill:hover { background: var(--control-hover); }
+.pill[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pill.done { color: var(--accent); }
+.media { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px; border-radius: 12px; text-align: left; width: 100%; }
+.media:hover { background: var(--control); }
+.media .art { width: 36px; height: 36px; border-radius: 8px; font-size: 18px; }
+.media div.art { background: var(--control); color: var(--text-dim); }
+.media .t { flex: 1; min-width: 0; }
+.media .t b, .media .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media .t b { font-size: 13px; font-weight: 500; }
+.media .t span { font-size: 11px; color: var(--text-dim); }
+.media > .i { font-size: 12px; color: var(--text-faint); }
+.toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 12px 8px; }
+.toolbar .seg { width: 132px; grid-template-columns: 1fr 1fr; gap: 4px; }
+
+.map { position: relative; width: 348px; max-width: 100%; }
+.map svg { position: absolute; left: 0; top: 0; width: 348px; height: 100%; overflow: visible; }
+.hub { position: absolute; left: 8px; top: 8px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 18px; box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.hub::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: breathe 2.9s linear infinite; z-index: -1; }
+@keyframes breathe { from { transform: scale(1); opacity: .28; } to { transform: scale(1.5); opacity: 0; } }
+.hubtext { position: absolute; left: 58px; top: 11px; }
+.hubtext b { display: block; font-size: 13px; font-weight: 500; }
+.hubtext span { font-size: 11px; color: var(--text-dim); }
+.mcard { position: absolute; left: 58px; right: 0; border-radius: 13px; border: 1px solid var(--panel-edge); background: var(--panel); animation: mapin .35s cubic-bezier(.2, .8, .2, 1) both; }
+.mcard.playing { background: var(--accent-wash); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+@keyframes mapin { from { opacity: 0; transform: translateX(8px); } }
+.settled .mcard, .settled .mlink { animation: none !important; }
+.mhead { display: flex; align-items: center; gap: 8px; width: 100%; height: 46px; padding: 0 8px; border-radius: 12px; text-align: left; }
+.mhead:hover, .part:hover { background: var(--control-hover); }
+.mhead .t, .part .t { flex: 1; min-width: 0; }
+.mhead.multi .t { padding-left: 4px; }
+.mhead b, .mhead .t span, .part b, .part .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mhead b { font-size: 13px; font-weight: 500; }
+.mhead .t span { font-size: 10.5px; color: var(--text-dim); }
+.badge { flex: none; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 10.5px; }
+.parts { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
+.prow { display: flex; gap: 6px; height: 34px; }
+.part { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 8px; border-radius: 9px; border: 1px solid var(--panel-edge); background: var(--control); text-align: left; }
+.part.missing { background: none; border-style: dashed; }
+.part.missing b { color: var(--text-dim); }
+.part b { font-size: 12px; font-weight: 500; }
+.part .t span { font-size: 10px; color: var(--text-dim); }
+.spk { position: relative; display: grid; place-items: center; flex: none; width: calc(var(--s) + 4px); height: calc(var(--s) + 4px); font-size: var(--s); color: var(--text-dim); }
+.spk.missing { color: var(--text-faint); }
+.spk.on { color: var(--accent); }
+.spk.on::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: halo 1.8s linear infinite; animation-delay: var(--hd, 0s); }
+@keyframes halo { from { transform: scale(.7); opacity: .3; } to { transform: scale(1.4); opacity: 0; } }
+.legend { display: flex; gap: 12px; padding: 12px 4px 0; font-size: 10.5px; color: var(--text-faint); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; background: var(--accent); }
+.legend i.w { height: 0; border-top: 1.5px dashed var(--text-faint); background: none; }
+.legend i.g { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+.node { display: flex; flex-direction: column; }
+.nhead { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 13px; text-align: left; width: 100%; }
+.nhead:hover { background: var(--control); }
+.nhead > .i:first-child { font-size: 30px; color: var(--text-dim); }
+.nhead.bonded > .i:first-child { color: var(--text-faint); }
+.nhead .t { flex: 1; min-width: 0; font-size: 11px; color: var(--text-dim); }
+.nhead .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nhead .t b { font-size: 13px; font-weight: 500; color: var(--text); margin-right: 8px; }
+.nhead .t em { font-style: normal; color: var(--text-faint); }
+.nhead .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.nhead .dot.wired { background: var(--accent); }
+.nhead .caret { font-size: 12px; color: var(--text-faint); transition: transform .2s ease; }
+.nhead[aria-expanded="true"] .caret { transform: rotate(.5turn); }
+.facts { display: flex; flex-direction: column; gap: 3px; margin: 0 12px; padding: 8px 0; border-top: 1px solid var(--panel-edge); font-size: 11px; }
+.facts div, .factrow { display: flex; justify-content: space-between; gap: 12px; }
+.facts span, .factrow span { color: var(--text-faint); flex: none; }
+.facts b, .factrow b { font-weight: 400; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who2 { display: flex; align-items: center; gap: 12px; padding: 0 4px 4px; }
+.who2 .tile { display: grid; place-items: center; flex: none; width: 56px; height: 56px; border-radius: 14px; border: 1px solid var(--panel-edge); background: var(--panel); font-size: 36px; }
+.who2 b { display: block; font-size: 15px; font-weight: 600; }
+.who2 span { display: block; font-size: 12px; color: var(--text-dim); }
+.who2 span + span { font-size: 11px; }
+.who2 .gone { color: var(--danger); }
+.factpanel { padding: 0 12px; }
+.factrow { align-items: center; height: 34px; font-size: 12px; }
+.factrow + .factrow { border-top: 1px solid var(--panel-edge); }
+.factrow span { color: var(--text-dim); }
 
 .record { position: relative; flex: none; width: 48px; height: 48px; border-radius: 50%; background: #121214; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 2px 6px var(--shadow); }
 .record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
@@ -211,6 +323,9 @@ h1 em { font-style: normal; }
 .row .who:hover { background: var(--control); }
 .row .who .i { font-size: 24px; color: var(--text-dim); }
 .row .n { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .t { display: flex; flex-direction: column; min-width: 0; }
+.row .s { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .who { cursor: pointer; }
 .row .ib.play { background: var(--control); }
 .row .ib.play:hover { background: var(--control-hover); }
 .row .ib.link { color: var(--text-dim); }
@@ -247,6 +362,7 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .appearance { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .appearance .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .appearance .hint { font-size: 11px; color: var(--text-dim); }
+.settings > * { flex: none; }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 11px; background: var(--control); }
 .seg button { height: 26px; border-radius: 8px; font-size: 12px; color: var(--text-dim); transition: background-color .2s ease, color .2s ease; }
 .seg button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -259,14 +375,15 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
   .intro { display: contents; }
   .lede { margin: 0 auto; }
   .intro > .btn { margin-top: 28px; }
-  .stage { order: 2; margin-top: 40px; text-align: left; }
+  .stage { order: 2; margin-top: 40px; text-align: left; min-height: 0; }
   .picker { order: 3; width: 100%; margin: 24px 0 0; text-align: left; }
   footer { height: auto; padding-bottom: 24px; text-align: center; }
 }
 @media (max-width: 560px) { .wrap { padding: 0 16px; } .picker .tiles { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) {
   :root { transition: none; }
-  .marquee span, .record .label { animation: none; }
+  .marquee span, .record .label, .hub::before, .spk.on::before, .mcard, .spin { animation: none; }
+  .popover { transition: none; }
 }
 </style>
 </head>
@@ -284,65 +401,14 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
       <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
     </div>
 
-    <!-- A working model of the popover. Try the buttons, then the gear. -->
+    <!-- A working model of the popover, driven by app.js. -->
     <div class="stage">
       <div class="popover glass" role="group" aria-label="Interactive preview of the Sonibar popover">
-        <div class="page" id="page-rooms">
-          <div class="head">
-            <span class="tile"><i class="i" style="--i:url(icons/sonibar.svg)"></i></span>
-            <div class="titles"><div class="name">Sonibar</div><div class="status" id="status">5 rooms · 1 playing</div></div>
-            <button class="ib" aria-label="Media"><i class="i" style="--i:url(icons/playlist.svg)"></i></button>
-            <button class="ib" aria-label="Network"><i class="i" style="--i:url(icons/wifi-high.svg)"></i></button>
-            <button class="ib" aria-label="Settings" id="open-settings"><i class="i" style="--i:url(icons/gear-six.svg)"></i></button>
-          </div>
-          <div class="rooms">
-            <div class="panel card playing">
-              <div class="line">
-                <div class="record" id="art"><i class="i sheen" style="--i:url(icons/record-sheen.svg)"></i><i class="i label" style="--i:url(icons/record-label.svg)"></i></div>
-                <div class="room"><div class="n">Dining Room + 3</div><div class="s marquee"><span id="now">Record Player · Line-in · with Kitchen, Lounge, Office</span></div></div>
-                <div class="transport">
-                  <button class="ib" style="--d:28px" aria-label="Previous"><i class="i" style="--i:url(icons/skip-back.svg)"></i></button>
-                  <button class="ib toggle" aria-label="Play or pause Dining Room"><i class="i"></i></button>
-                  <button class="ib" style="--d:28px" aria-label="Next"><i class="i" style="--i:url(icons/skip-forward.svg)"></i></button>
-                </div>
-              </div>
-              <div class="line tight">
-                <button class="ib mute" style="--d:28px" aria-label="Mute Dining Room"><i class="i" style="--i:url(icons/speaker-high.svg)"></i></button>
-                <input type="range" min="0" max="100" value="38" aria-label="Dining Room volume">
-                <span class="vol">38</span>
-                <span class="ib grouped" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
-              </div>
-            </div>
-            <div class="panel row">
-              <div class="who"><i class="i" style="--i:url(speakers/one.svg)"></i><span class="n">Bathroom</span></div>
-              <input type="range" min="0" max="100" value="26" aria-label="Bathroom volume">
-              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
-              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
-            </div>
-            <div class="panel row">
-              <div class="who"><i class="i" style="--i:url(speakers/beam.svg)"></i><span class="n">Bedroom</span></div>
-              <input type="range" min="0" max="100" value="25" aria-label="Bedroom volume">
-              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
-              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
-            </div>
-            <div class="panel row">
-              <div class="who"><i class="i" style="--i:url(speakers/port.svg)"></i><span class="n">Record Player</span></div>
-              <input type="range" min="0" max="100" value="32" aria-label="Record Player volume">
-              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
-              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
-            </div>
-            <div class="panel row">
-              <div class="who"><i class="i" style="--i:url(speakers/move.svg)"></i><span class="n">Sonos Move</span></div>
-              <input type="range" min="0" max="100" value="30" aria-label="Sonos Move volume">
-              <span class="ib play"><i class="i" style="--i:url(icons/play.svg)"></i></span>
-              <span class="ib link" style="--d:28px"><i class="i" style="--i:url(icons/link-simple.svg)"></i></span>
-            </div>
-          </div>
-        </div>
+        <div id="view"></div>
 
         <div class="page" id="page-settings" hidden>
           <div class="head">
-            <button class="ib" aria-label="Back to rooms" id="close-settings" style="margin-left:-4px"><i class="i" style="--i:url(icons/caret-left.svg)"></i></button>
+            <button class="ib" aria-label="Back" data-act="page" data-id="rooms" style="margin-left:-4px"><i class="i" style="--i:url(icons/caret-left.svg)"></i></button>
             <div class="titles"><div class="name">Settings</div></div>
           </div>
           <div class="settings">
@@ -352,6 +418,11 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             <div class="panel appearance">
               <div class="top"><span>Background</span><span class="hint" data-hint></span></div>
               <div class="seg" role="radiogroup" aria-label="Background" data-backdrops></div>
+            </div>
+            <div class="label" style="padding-top:8px">About</div>
+            <div class="panel appearance">
+              <span>Sonibar 0.1.0</span>
+              <span class="hint">An unofficial, independent project. Not affiliated with, endorsed by, or connected to Sonos, Inc.</span>
             </div>
           </div>
         </div>
@@ -450,46 +521,7 @@ document.querySelectorAll('[data-backdrops]').forEach(group => {
 prefersDark.addEventListener('change', apply);
 apply();
 
-// The popover model: pages, play/pause, mute and volume.
-const pages = { rooms: document.getElementById('page-rooms'), settings: document.getElementById('page-settings') };
-const show = name => { for (const key in pages) pages[key].hidden = key !== name; };
-document.getElementById('open-settings').addEventListener('click', () => show('settings'));
-document.getElementById('close-settings').addEventListener('click', () => show('rooms'));
-const status = document.getElementById('status');
-document.querySelectorAll('.toggle').forEach(button => button.addEventListener('click', () => {
-  button.closest('.card').classList.toggle('playing');
-  const playing = document.querySelectorAll('.card.playing').length;
-  status.textContent = playing ? `5 rooms · ${playing} playing` : '5 rooms';
-}));
-document.querySelectorAll('.mute').forEach(button => button.addEventListener('click', () => {
-  const muted = button.classList.toggle('dim');
-  button.firstElementChild.style.setProperty('--i', `url(icons/${muted ? 'speaker-slash' : 'speaker-high'}.svg)`);
-}));
-document.querySelectorAll('input[type="range"]').forEach(slider => {
-  const sync = () => {
-    slider.style.setProperty('--v', slider.value + '%');
-    const readout = slider.nextElementSibling;
-    if (readout && readout.classList.contains('vol')) readout.textContent = slider.value;
-  };
-  slider.addEventListener('input', sync);
-  sync();
-});
-
-
-// Now playing: a random album from russ.fm. albums.json is a small sample of
-// its collection, refreshed by the deploy workflow. Without it, the line-in
-// record stays.
-fetch('albums.json').then(response => response.json()).then(albums => {
-  const album = albums[Math.floor(Math.random() * albums.length)];
-  const cover = new Image();
-  cover.className = 'art';
-  cover.alt = `${album.t} by ${album.a}`;
-  cover.onload = () => {
-    document.getElementById('art').replaceWith(cover);
-    document.getElementById('now').textContent = `${album.t} · ${album.a} · with Kitchen, Lounge, Office`;
-  };
-  cover.src = 'https://assets.russ.fm' + album.i;
-}).catch(() => {});
 </script>
+<script src="app.js"></script>
 </body>
 </html>

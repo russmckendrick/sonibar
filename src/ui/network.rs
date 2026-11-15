@@ -120,23 +120,65 @@ impl PopoverView {
         cx: &mut Context<Self>,
     ) {
         self.selected_node = Some(speaker.clone());
+        self.whole_room = false;
         self.household
             .update(cx, |household, cx| household.load_device(speaker, cx));
         self.show(Page::Speaker, window, cx);
     }
 
-    /// The speaker whose page is open, if it is still on the network.
-    pub(super) fn open_node(&self, cx: &Context<Self>) -> Option<NetworkNode> {
-        let id = self.selected_node.as_ref()?;
-        self.household
+    /// Opens a room's page: every speaker that makes it up, one after another.
+    pub(super) fn open_room(
+        &mut self,
+        room: &SpeakerId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_node = Some(room.clone());
+        self.whole_room = true;
+        let speakers: Vec<SpeakerId> = self
+            .open_nodes(cx)
+            .into_iter()
+            .map(|node| node.id)
+            .collect();
+        self.household.update(cx, |household, cx| {
+            for speaker in &speakers {
+                household.load_device(speaker, cx);
+            }
+        });
+        self.show(Page::Speaker, window, cx);
+    }
+
+    /// The speakers the open page is about: one, or all of a room's, with the
+    /// room's own speaker first and the rest in the order the map shows them.
+    pub(super) fn open_nodes(&self, cx: &Context<Self>) -> Vec<NetworkNode> {
+        let Some(id) = self.selected_node.as_ref() else {
+            return Vec::new();
+        };
+        let mut nodes: Vec<NetworkNode> = self
+            .household
             .read(cx)
             .network()
             .iter()
-            .find(|node| &node.id == id)
+            .filter(|node| {
+                &node.id == id || (self.whole_room && node.bonded_to.as_ref() == Some(id))
+            })
             .cloned()
+            .collect();
+        nodes.sort_by_key(|node| (node.bonded_to.is_some(), node.role.map(|role| role as u8)));
+        nodes
     }
 
-    /// Everything one speaker has to say for itself, on a page of its own.
+    /// What the open page should be called.
+    pub(super) fn speaker_page_title(&self, cx: &Context<Self>) -> String {
+        let nodes = self.open_nodes(cx);
+        match nodes.first() {
+            Some(node) if self.whole_room && !node.room.is_empty() => node.room.clone(),
+            _ if self.whole_room => "Room".to_owned(),
+            _ => "Speaker".to_owned(),
+        }
+    }
+
+    /// Everything a speaker, or each speaker in a room, has to say for itself.
     pub(super) fn render_speaker(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
         let page = v_flex()
             .id("speaker-page")
@@ -147,7 +189,8 @@ impl PopoverView {
             .gap_2()
             .px_3()
             .pb_3();
-        let Some(node) = self.open_node(cx) else {
+        let nodes = self.open_nodes(cx);
+        if nodes.is_empty() {
             return page
                 .child(
                     div()
@@ -157,16 +200,44 @@ impl PopoverView {
                         .child("This speaker is no longer listed."),
                 )
                 .into_any_element();
-        };
+        }
 
+        // One speaker has the page to itself, with its details under
+        // headings. A room's speakers each get a single list, so that all of
+        // them fit on a page that can still be read.
+        let alone = nodes.len() == 1;
+        let blocks: Vec<AnyElement> = nodes
+            .iter()
+            .map(|node| self.render_speaker_block(node, alone, glass, cx))
+            .collect();
+        page.children(blocks).into_any_element()
+    }
+
+    /// One speaker: what it is, then what it reports.
+    fn render_speaker_block(
+        &self,
+        node: &NetworkNode,
+        alone: bool,
+        glass: &Glass,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let device = self.household.read(cx).device(&node.id).cloned();
         let details = match &device {
             Some(Device::Ready(details)) => Some(details),
             _ => None,
         };
         let model = node.model.as_deref().unwrap_or_default();
+        // In a room, a speaker is known by its part in it; alone, by its room.
+        let name = match node.role {
+            Some(role) if !alone => role.name().to_owned(),
+            _ if !alone && node.bonded_to.is_none() => "Main speaker".to_owned(),
+            _ if node.room.is_empty() => "Unnamed speaker".to_owned(),
+            _ => node.room.clone(),
+        };
         let what = [
-            node.role.map(|role| role.name().to_owned()),
+            node.role
+                .filter(|_| alone)
+                .map(|role| role.name().to_owned()),
             (!model.is_empty()).then(|| model.to_owned()),
         ]
         .into_iter()
@@ -174,128 +245,132 @@ impl PopoverView {
         .collect::<Vec<_>>()
         .join(" · ");
 
-        let sections: Vec<AnyElement> = fact_sections(&node, details)
-            .into_iter()
-            .filter(|(_, facts)| !facts.is_empty())
-            .map(|(title, facts)| {
-                v_flex()
-                    .gap_1()
-                    .child(glass::section_label(glass, title).pt_1())
-                    .child(
-                        glass::panel(glass).flex().flex_col().px_3().children(
-                            facts
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, (label, value))| {
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
-                                        .h(px(34.0))
-                                        .text_size(px(12.0))
-                                        .when(index > 0, |row| {
-                                            row.border_t_1().border_color(glass.divider)
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_color(glass.text_dim)
-                                                .child(label),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_color(glass.text)
-                                                .child(value),
-                                        )
-                                }),
-                        ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-
-        page.child(
-            h_flex()
-                .items_center()
-                .gap_3()
-                .px_1()
-                .pb_1()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(56.0))
-                        .rounded(px(14.0))
-                        .border_1()
-                        .border_color(glass.panel_edge)
-                        .bg(glass.panel)
-                        .child(speaker_icon(model, 36.0).text_color(if node.missing {
-                            glass.text_faint
-                        } else {
-                            glass.text
-                        })),
-                )
-                .child(
+        let rows = |facts: Vec<(&'static str, String)>| {
+            glass::panel(glass).flex().flex_col().px_3().children(
+                facts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (label, value))| {
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .h(px(if alone { 34.0 } else { 30.0 }))
+                            .text_size(px(12.0))
+                            .when(index > 0, |row| {
+                                row.border_t_1().border_color(glass.divider)
+                            })
+                            .child(div().flex_none().text_color(glass.text_dim).child(label))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(glass.text)
+                                    .child(value),
+                            )
+                    }),
+            )
+        };
+        let sections = fact_sections(node, details);
+        let lists: Vec<AnyElement> = if alone {
+            sections
+                .into_iter()
+                .filter(|(_, facts)| !facts.is_empty())
+                .map(|(title, facts)| {
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(15.0))
-                                .font_semibold()
-                                .text_color(glass.text)
-                                .child(if node.room.is_empty() {
-                                    "Unnamed speaker".to_owned()
-                                } else {
-                                    node.room.clone()
-                                }),
-                        )
-                        .when(!what.is_empty(), |text| {
-                            text.child(
+                        .gap_1()
+                        .child(glass::section_label(glass, title).pt_1())
+                        .child(rows(facts))
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            let facts: Vec<_> = sections.into_iter().flat_map(|(_, facts)| facts).collect();
+            vec![rows(facts).into_any_element()]
+        };
+        let icon = if alone { 36.0 } else { 26.0 };
+
+        v_flex()
+            .id(SharedString::from(format!("speaker-block-{}", node.id)))
+            .test_support()
+            .flex_none()
+            .gap_2()
+            .when(!alone, |block| block.pb_2())
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .px_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(icon + 20.0))
+                            .rounded(px(if alone { 14.0 } else { 11.0 }))
+                            .border_1()
+                            .border_color(glass.panel_edge)
+                            .when(node.missing, |tile| tile.border_dashed())
+                            .when(!node.missing, |tile| tile.bg(glass.panel))
+                            .child(speaker_icon(model, icon).text_color(if node.missing {
+                                glass.text_faint
+                            } else {
+                                glass.text
+                            })),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(glass.text_dim)
-                                    .child(what),
+                                    .text_size(px(if alone { 15.0 } else { 14.0 }))
+                                    .font_semibold()
+                                    .text_color(glass.text)
+                                    .child(name),
                             )
-                        })
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(if node.missing {
-                                    glass.danger
-                                } else {
-                                    glass.text_dim
-                                })
-                                .child(node.link()),
-                        ),
+                            .when(!what.is_empty(), |text| {
+                                text.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .text_color(glass.text_dim)
+                                        .child(what),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(if node.missing {
+                                        glass.danger
+                                    } else {
+                                        glass.text_dim
+                                    })
+                                    .child(node.link()),
+                            ),
+                    ),
+            )
+            .children(lists)
+            .map(|block| match device {
+                Some(Device::Loading) | None => block.child(
+                    h_flex()
+                        .justify_center()
+                        .py_2()
+                        .child(Spinner::new().color(glass.text_dim).small()),
                 ),
-        )
-        .children(sections)
-        .map(|page| match device {
-            Some(Device::Loading) | None => page.child(
-                h_flex()
-                    .justify_center()
-                    .py_3()
-                    .child(Spinner::new().color(glass.text_dim).small()),
-            ),
-            Some(Device::Unavailable) if !node.missing => page.child(
-                div()
-                    .px_1()
-                    .pt_1()
-                    .text_size(px(11.0))
-                    .text_color(glass.text_faint)
-                    .child("This speaker did not answer when asked for more."),
-            ),
-            _ => page,
-        })
-        .into_any_element()
+                Some(Device::Unavailable) if !node.missing => block.child(
+                    div()
+                        .px_1()
+                        .text_size(px(11.0))
+                        .text_color(glass.text_faint)
+                        .child("This speaker did not answer when asked for more."),
+                ),
+                _ => block,
+            })
+            .into_any_element()
     }
 
     fn toggle_inspecting(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
@@ -482,7 +557,7 @@ impl PopoverView {
     }
 }
 
-/// What is known about a speaker, grouped under headings.
+/// What is known about a speaker, alone under headings.
 ///
 /// What the topology says is always there; what the speaker itself adds is
 /// filled in once it has answered.

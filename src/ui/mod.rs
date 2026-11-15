@@ -160,8 +160,11 @@ pub struct PopoverView {
     network_view: NetworkView,
     /// When the map was last brought up, which its entrance is timed from.
     map_opened: Instant,
-    /// The speaker picked out on the map.
+    /// The speaker whose page is open, or the room's own speaker when the
+    /// page is about a whole room.
     selected_node: Option<SpeakerId>,
+    /// Whether that page shows every speaker in the room.
+    whole_room: bool,
     /// When the map was last copied, to confirm it for a moment.
     copied_at: Option<Instant>,
     /// Whether the window has been focused yet; it must not be dismissed for
@@ -222,6 +225,7 @@ impl PopoverView {
             network_view: NetworkView::Map,
             map_opened: Instant::now(),
             selected_node: None,
+            whole_room: false,
             copied_at: None,
             activated: window.is_window_active(),
             _subscriptions: subscriptions,
@@ -379,7 +383,11 @@ impl PopoverView {
                                 .text_size(px(15.0))
                                 .font_semibold()
                                 .text_color(glass.text)
-                                .child(self.page.title()),
+                                .child(if self.page == Page::Speaker {
+                                    self.speaker_page_title(cx)
+                                } else {
+                                    self.page.title().to_owned()
+                                }),
                         ),
                 )
                 .when(self.page == Page::Network, |row| {
@@ -1343,7 +1351,7 @@ mod tests {
     use crate::household::{Device, Household};
     use crate::media::{Library, MediaItem};
     use crate::model::{Connection, Member, NowPlaying, Room, Source, SpeakerId, Transport};
-    use crate::network::NetworkNode;
+    use crate::network::{NetworkNode, Role};
     use crate::settings::{Appearance, Backdrop, Settings};
     use crate::sonos::{Command, CommandLog};
     use crate::theme::ThemeId;
@@ -1759,6 +1767,61 @@ mod tests {
             )
         );
         assert_eq!(log.take(), [Command::LoadNetwork]);
+    }
+
+    #[gpui_kit::test]
+    fn a_room_on_the_map_opens_every_speaker_in_it(cx: &mut TestAppContext) {
+        let rooms = vec![room("RINCON_L", "Dining", Transport::Playing)];
+        let (window, household, _) = open_settled(cx, Connection::Connected, rooms);
+        let node = |id: &str, owner: Option<&str>, role, missing| NetworkNode {
+            id: SpeakerId(id.to_owned()),
+            room: "Dining".to_owned(),
+            model: Some("Sonos Play:5".to_owned()),
+            ip: None,
+            software: None,
+            wired: false,
+            frequency_mhz: None,
+            bonded: owner.is_some(),
+            bonded_to: owner.map(|owner| SpeakerId(owner.to_owned())),
+            missing,
+            role: Some(role),
+            battery: None,
+            generation: None,
+            microphone: false,
+            airplay: false,
+        };
+        cx.update(|cx| {
+            household.update(cx, |household, _| {
+                household.set_network(vec![
+                    node("RINCON_L", None, Role::Left, false),
+                    node("RINCON_R", Some("RINCON_L"), Role::Right, false),
+                    node("RINCON_S", Some("RINCON_L"), Role::Sub, true),
+                ]);
+            })
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("network", cx);
+            // The room's header opens the room: all three, the missing sub included.
+            window.click("map-node-RINCON_L", cx);
+            for speaker in ["RINCON_L", "RINCON_R", "RINCON_S"] {
+                assert!(
+                    window
+                        .try_find(format!("speaker-block-{speaker}"))
+                        .is_some(),
+                    "{speaker} is on the room's page"
+                );
+            }
+
+            // A speaker's own box opens just that speaker.
+            window.click("back", cx);
+            window.click("map-node-RINCON_R-part", cx);
+            assert!(window.try_find("speaker-block-RINCON_R").is_some());
+            assert!(window.try_find("speaker-block-RINCON_L").is_none());
+            assert!(window.try_find("speaker-block-RINCON_S").is_none());
+        })
+        .expect("the window is open");
     }
 
     #[gpui_kit::test]

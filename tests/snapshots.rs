@@ -54,6 +54,7 @@ fn main() {
             (theme, page("network", Click::Network)),
             (theme, page("network-details", Click::Node("E"))),
             (theme, page("speaker", Click::MapNode("E-part"))),
+            (theme, page("room", Click::MapNode("C"))),
         ]);
     }
     shots.extend([
@@ -169,18 +170,20 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             household.update(cx, |household, _| {
                 household.set_library(sample_library());
                 household.set_network(sample_network());
-                household.set_device(
-                    SpeakerId("E".into()),
-                    DeviceDetails {
-                        version: Some("16.3".into()),
-                        hardware: Some("1.36.1.10-2.2".into()),
-                        model_number: Some("S19".into()),
-                        series: Some("A101".into()),
-                        serial: Some("00-11-22-33-44-55:7".into()),
-                        mac: Some("00:11:22:33:44:55".into()),
-                        memory_mb: Some(1024),
-                    },
-                );
+                for speaker in ["C", "C2", "E"] {
+                    household.set_device(
+                        SpeakerId(speaker.into()),
+                        DeviceDetails {
+                            version: Some("16.3".into()),
+                            hardware: Some("1.36.1.10-2.2".into()),
+                            model_number: Some("S19".into()),
+                            series: Some("A101".into()),
+                            serial: Some("00-11-22-33-44-55:7".into()),
+                            mac: Some("00:11:22:33:44:55".into()),
+                            memory_mb: Some(1024),
+                        },
+                    );
+                }
             });
             let height = ui::preferred_height(household.read(cx)) + state.extra_height;
             let dark = Appearance::palette(cx).dark;

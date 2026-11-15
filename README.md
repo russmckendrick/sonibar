@@ -69,7 +69,8 @@ set up with but which is not answering (switched off, say) is drawn as a dashed
 outline marked *Not on the network*. Rooms playing together carry a tag saying
 so, and pulses run along the links to whatever is playing.
 Click a speaker to open a page of its own, with everything it reports grouped
-under Network, Speaker, Software and Features; Back returns to the map. **Copy as Mermaid** puts the
+under Network, Speaker, Software and Features. Click a room's name to see every
+speaker in that room on one page. Back returns to the map. **Copy as Mermaid** puts the
 same diagram on the clipboard as [Mermaid](https://mermaid.js.org) text, ready
 to paste into Obsidian, GitHub or any other Mermaid renderer.
 

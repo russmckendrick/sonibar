@@ -1,0 +1,684 @@
+// A working model of the Sonibar popover, for the landing page.
+//
+// It mirrors the app's views (src/ui) over a made-up household: the same one
+// the app's own snapshot tests draw. Nothing here talks to a speaker.
+
+(() => {
+'use strict';
+
+const popover = document.querySelector('.popover');
+const view = document.getElementById('view');
+const settings = document.getElementById('page-settings');
+
+// ---- the household ----
+
+// Rooms, as the room list sees them: one entry per room, however many
+// speakers are bonded into it.
+const SPEAKERS = [
+  { id: 'bath', name: 'Bathroom',      model: 'Sonos One',     volume: 26 },
+  { id: 'bed',  name: 'Bedroom',       model: 'Sonos Era 100', volume: 18 },
+  { id: 'din',  name: 'Dining Room',   model: 'Sonos Play:5',  volume: 38 },
+  { id: 'kit',  name: 'Kitchen',       model: 'Sonos Play:1',  volume: 30 },
+  { id: 'lr',   name: 'Living Room',   model: 'Sonos Arc',     volume: 34 },
+  { id: 'off',  name: 'Office',        model: 'Sonos Move',    volume: 22 },
+  { id: 'rec',  name: 'Record Player', model: 'Sonos Port',    volume: 40 },
+];
+
+// Every speaker on the network, including those bonded into a room.
+const NODES = [
+  { id: 'lr',      room: 'Living Room',   model: 'Sonos Arc',     ip: '192.168.1.26', wired: true,  mhz: 2437 },
+  { id: 'lr-sub',  room: 'Living Room',   model: 'Sonos Sub',     ip: '192.168.1.27', mhz: 5200, bondedTo: 'lr', role: 'sub' },
+  { id: 'lr-sl',   room: 'Living Room',   model: 'Sonos One',     ip: '192.168.1.30', mhz: 5200, bondedTo: 'lr', role: 'surroundLeft' },
+  { id: 'lr-sr',   room: 'Living Room',   model: 'Sonos One',     ip: '192.168.1.31', mhz: 5200, bondedTo: 'lr', role: 'surroundRight' },
+  { id: 'bath',    room: 'Bathroom',      model: 'Sonos One',     ip: '192.168.1.21', mhz: 2437 },
+  { id: 'bed',     room: 'Bedroom',       model: 'Sonos Era 100', ip: '192.168.1.22', mhz: 2437 },
+  { id: 'din',     room: 'Dining Room',   model: 'Sonos Play:5',  ip: '192.168.1.23', wired: true, mhz: 2437, role: 'left' },
+  { id: 'din-r',   room: 'Dining Room',   model: 'Sonos Play:5',  ip: '192.168.1.24', mhz: 2437, bondedTo: 'din', role: 'right' },
+  { id: 'din-sub', room: 'Dining Room',   model: 'Sonos Sub',     missing: true, bondedTo: 'din', role: 'sub' },
+  { id: 'kit',     room: 'Kitchen',       model: 'Sonos Play:1',  ip: '192.168.1.28', mhz: 2437, role: 'left' },
+  { id: 'kit-r',   room: 'Kitchen',       model: 'Sonos Play:1',  ip: '192.168.1.29', mhz: 2437, bondedTo: 'kit', role: 'right' },
+  { id: 'off',     room: 'Office',        model: 'Sonos Move',    ip: '192.168.1.32', mhz: 2412, battery: { percent: 80, charging: false } },
+  { id: 'rec',     room: 'Record Player', model: 'Sonos Port',    ip: '192.168.1.25', wired: true, mhz: 2437 },
+];
+
+const ROLES = {
+  left:          { name: 'Left',           short: 'Left',       order: 0 },
+  right:         { name: 'Right',          short: 'Right',      order: 1 },
+  sub:           { name: 'Subwoofer',      short: 'Sub',        order: 2 },
+  surroundLeft:  { name: 'Left surround',  short: 'Surround L', order: 3 },
+  surroundRight: { name: 'Right surround', short: 'Surround R', order: 4 },
+};
+
+const PLAYLISTS = ['Saturday', 'Kitchen Disco', 'Slow Sunday'];
+
+// What each kind of speaker reports about itself when asked.
+const HARDWARE = {
+  'Sonos Arc':     { number: 'S19', series: 'A101', memory: 1024, airplay: true,  microphone: true },
+  'Sonos Sub':     { number: 'Sub', series: 'A200', memory: 256 },
+  'Sonos One':     { number: 'S18', series: 'A201', memory: 1024, airplay: true,  microphone: false },
+  'Sonos Era 100': { number: 'S39', series: 'A101', memory: 2048, airplay: true,  microphone: true },
+  'Sonos Play:5':  { number: 'S6',  series: 'P100', memory: 256,  airplay: true },
+  'Sonos Play:1':  { number: 'S1',  series: 'A101', memory: 128,  airplay: false },
+  'Sonos Move':    { number: 'S17', series: 'A101', memory: 1024, airplay: true,  microphone: false },
+  'Sonos Port':    { number: 'S23', series: 'A101', memory: 512,  airplay: true },
+};
+
+// Rooms playing together. The first member is the room the rest follow.
+let groups = [
+  { id: 'din',  members: ['din', 'kit', 'lr'], playing: true, muted: false,
+    now: { title: 'Record Player', subtitle: 'Line-in', lineIn: true } },
+  ...['bath', 'bed', 'off', 'rec'].map(id => ({ id, members: [id], playing: false, muted: false, now: null })),
+];
+
+const ui = {
+  page: 'rooms',
+  expanded: new Set(),
+  editing: null,
+  busy: new Set(),       // speakers part-way through joining or leaving a group
+  target: null,          // the room media will play in
+  networkView: 'map',
+  mapFresh: true,        // whether the map should draw itself in
+  inspecting: new Set(),
+  selected: null,
+  asked: new Set(),      // speakers that have answered with their details
+};
+
+let albums = [];
+let favourites = null;
+
+// ---- small helpers ----
+
+const esc = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icon = name => `<i class="i" style="--i:url(icons/${name}.svg)"></i>`;
+const speaker = id => SPEAKERS.find(s => s.id === id);
+const group = id => groups.find(g => g.id === id);
+const groupOf = id => groups.find(g => g.members.includes(id));
+const random = list => list[Math.floor(Math.random() * list.length)];
+const seconds = () => performance.now() / 1000;
+
+const SPEAKER_ICONS = [
+  ['sub', 'sub'], ['era 100', 'era-100'], ['arc', 'arc'], ['move', 'move'],
+  ['play:5', 'five'], ['five', 'five'], ['play:1', 'one'], ['one', 'one'], ['port', 'port'],
+];
+function speakerIcon(model) {
+  const lower = model.toLowerCase();
+  const match = SPEAKER_ICONS.find(([name]) => lower.includes(name));
+  return match ? `<i class="i" style="--i:url(speakers/${match[1]}.svg)"></i>` : icon('speaker-hifi');
+}
+
+const hasLineIn = model => ['port', 'connect', 'play:5', 'five', 'amp', 'era 100', 'era 300']
+  .some(name => model.toLowerCase().includes(name));
+
+const displayName = g => g.members.length === 1
+  ? speaker(g.members[0]).name
+  : `${speaker(g.members[0]).name} + ${g.members.length - 1}`;
+
+function subtitle(g) {
+  const playing = g.now && (g.now.subtitle ? `${g.now.title} · ${g.now.subtitle}` : g.now.title);
+  const grouped = g.members.length > 1 && 'with ' + g.members.slice(1).map(id => speaker(id).name).join(', ');
+  return [playing, grouped].filter(Boolean).join(' · ') || null;
+}
+
+const volumeOf = g => Math.round(g.members.reduce((sum, id) => sum + speaker(id).volume, 0) / g.members.length);
+
+// Whatever is playing first, then by name.
+function sortedGroups() {
+  return [...groups].sort((a, b) =>
+    (b.playing - a.playing) || speaker(a.members[0]).name.localeCompare(speaker(b.members[0]).name));
+}
+
+const isFull = g => g.playing || ui.expanded.has(g.id) || ui.editing === g.id;
+
+function albumNow() {
+  if (!albums.length) return { title: 'Song', subtitle: 'Artist' };
+  const album = random(albums);
+  return { title: album.t, subtitle: album.a, art: 'https://assets.russ.fm' + album.i };
+}
+
+// ---- network wording, as src/network.rs ----
+
+function band(node) {
+  const f = node.mhz;
+  if (!f) return null;
+  if (f >= 2412 && f <= 2472) return `2.4 GHz · channel ${(f - 2407) / 5}`;
+  if (f >= 5000 && f <= 5895) return `5 GHz · channel ${(f - 5000) / 5}`;
+  if (f >= 5955 && f <= 7115) return `6 GHz · channel ${(f - 5950) / 5}`;
+  return null;
+}
+const connection = node => node.wired ? 'Ethernet' : 'Wireless';
+function link(node) {
+  if (node.missing) return 'Not on the network';
+  return (!node.wired && band(node)) || connection(node);
+}
+const shortLink = node => link(node).replace('channel', 'ch');
+const shortModel = node => node.model.replace(/^Sonos /, '');
+
+function sortedNodes() {
+  const key = node => {
+    const owner = NODES.find(n => n.id === (node.bondedTo || node.id));
+    return [owner.room.toLowerCase(), owner.id, node.bondedTo ? 1 : 0, node.role ? ROLES[node.role].order : -1, node.id];
+  };
+  return [...NODES].sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    return 0;
+  });
+}
+
+function facts(node) {
+  const hardware = HARDWARE[node.model] || {};
+  const index = NODES.indexOf(node);
+  const mac = `48:A6:B8:2C:${(0x40 + index * 7).toString(16).toUpperCase()}:${(0x1E + index * 11).toString(16).toUpperCase()}`;
+  const answered = ui.asked.has(node.id) && !node.missing;
+  const yesNo = value => value ? 'Yes' : 'No';
+
+  const network = [];
+  if (node.missing) network.push(['Status', 'Listed in this room, but not on the network']);
+  else network.push(['Connection', connection(node)]);
+  if (band(node)) network.push(['Radio', band(node)]);
+  if (node.ip) network.push(['IP address', node.ip]);
+  if (answered) network.push(['MAC address', mac]);
+
+  const about = [];
+  if (node.role) about.push(['Role', ROLES[node.role].name]);
+  if (node.battery) about.push(['Battery', node.battery.percent + '%' + (node.battery.charging ? ' · charging' : '')]);
+  if (answered) {
+    about.push(['Model number', hardware.number], ['Series', hardware.series],
+      ['Serial number', mac.replace(/:/g, '-') + ':' + (index % 9 + 1)], ['Hardware', '1.36.1.10-2.2'],
+      ['Memory', hardware.memory + ' MB']);
+  }
+
+  const software = [];
+  if (answered) software.push(['Sonos version', '16.3']);
+  if (!node.missing) software.push(['Software build', '86.11-82170'], ['System', 'S2']);
+
+  const features = [];
+  if (!node.missing && 'airplay' in hardware) features.push(['AirPlay', yesNo(hardware.airplay)]);
+  if (!node.missing && 'microphone' in hardware) features.push(['Microphone on', yesNo(hardware.microphone)]);
+
+  return [['Network', network], ['Speaker', about], ['Software', software], ['Features', features]]
+    .filter(([, list]) => list.length);
+}
+
+// ---- the map's layout and Mermaid text, as src/diagram.rs ----
+
+function layout() {
+  const nodes = sortedNodes();
+  const HEADER = 46, PART = 34, GAP = 6, PADDING = 8;
+  let top = 62;
+  const cards = [];
+
+  for (const node of nodes.filter(n => !n.bondedTo)) {
+    const bonded = nodes.filter(n => n.bondedTo === node.id);
+    const all = [node, ...bonded];
+    const withRole = role => all.find(n => n.role === role);
+    const part = (n, title, span, row) => ({
+      id: n.id, title, span, row, model: n.model, missing: !!n.missing,
+      detail: n.missing ? link(n) : span === 'full' ? `${shortModel(n)} · ${shortLink(n)}` : shortModel(n),
+    });
+
+    const parts = [];
+    if (bonded.length) {
+      let row = 0;
+      const placed = new Set();
+      if (!node.role) {
+        const theatre = bonded.some(n => n.role === 'surroundLeft' || n.role === 'surroundRight');
+        parts.push(part(node, theatre ? 'Soundbar' : 'Main speaker', 'full', row++));
+        placed.add(node.id);
+      }
+      for (const [left, right] of [['left', 'right'], ['surroundLeft', 'surroundRight']]) {
+        const [a, b] = [withRole(left), withRole(right)];
+        if (a && b) {
+          parts.push(part(a, ROLES[left].short, 'left', row), part(b, ROLES[right].short, 'right', row));
+          placed.add(a.id).add(b.id);
+          row++;
+        } else if (a || b) {
+          const only = a || b;
+          parts.push(part(only, ROLES[only.role].name, 'full', row++));
+          placed.add(only.id);
+        }
+      }
+      for (const n of all.filter(n => !placed.has(n.id))) {
+        parts.push(part(n, n.role ? ROLES[n.role].name : 'Bonded', 'full', row++));
+      }
+    }
+
+    const g = groupOf(node.id);
+    const rows = parts.length ? Math.max(...parts.map(p => p.row)) + 1 : 0;
+    const height = HEADER + (rows ? rows * PART + (rows - 1) * GAP + PADDING : 0);
+    cards.push({
+      id: node.id, title: node.room, model: node.model, wired: !!node.wired, parts, rows, top, height,
+      detail: parts.length ? shortLink(node) : `${shortModel(node)} · ${shortLink(node)}`,
+      playing: !!g && g.playing,
+      groupedWith: g ? g.members.length - 1 : 0,
+    });
+    top += height + 8;
+  }
+  return { cards, height: top - 8 + 12 };
+}
+
+function mermaid() {
+  const nodes = sortedNodes();
+  const indexOf = id => nodes.findIndex(n => n.id === id);
+  const label = node => {
+    const name = node.bondedTo ? ROLES[node.role].name : node.room;
+    let model = node.missing ? 'Not on the network' : node.model;
+    if (!node.bondedTo && node.role) model += ' · ' + ROLES[node.role].name;
+    return `${name}<br/>${model}`;
+  };
+
+  let out = 'flowchart LR\n    net(("Network"))\n';
+  nodes.forEach((node, index) => {
+    if (node.bondedTo) return;
+    const bonded = nodes.filter(n => n.bondedTo === node.id);
+    if (!bonded.length) {
+      out += `    n${index}["${label(node)}"]\n`;
+    } else {
+      out += `    subgraph g${index}["${node.room}"]\n`;
+      for (const member of [node, ...bonded]) out += `        n${indexOf(member.id)}["${label(member)}"]\n`;
+      out += '    end\n';
+    }
+  });
+  nodes.forEach((node, index) => {
+    const from = node.bondedTo ? 'n' + indexOf(node.bondedTo) : 'net';
+    out += `    ${from} ${node.wired ? '==>' : '-.->'}|"${link(node)}"| n${index}\n`;
+  });
+  for (const g of groups.filter(g => g.members.length > 1)) {
+    const [first, ...rest] = g.members.map(indexOf).sort((a, b) => a - b);
+    for (const member of rest) out += `    n${first} <-->|"plays with"| n${member}\n`;
+  }
+  return out;
+}
+
+// ---- views ----
+
+function header() {
+  if (ui.page === 'rooms') {
+    const playing = groups.filter(g => g.playing).length;
+    const rooms = groups.length === 1 ? '1 room' : `${groups.length} rooms`;
+    return `<div class="head">
+      <span class="tile">${icon('sonibar')}</span>
+      <div class="titles"><div class="name">Sonibar</div><div class="status">${playing ? `${rooms} · ${playing} playing` : rooms}</div></div>
+      <button class="ib" aria-label="Media" title="Media" data-act="page" data-id="media">${icon('playlist')}</button>
+      <button class="ib" aria-label="Network" title="Network" data-act="page" data-id="network">${icon('wifi-high')}</button>
+      <button class="ib" aria-label="Settings" title="Settings" data-act="page" data-id="settings">${icon('gear-six')}</button>
+    </div>`;
+  }
+  const title = { media: 'Media', network: 'Network', speaker: 'Speaker' }[ui.page];
+  const parent = ui.page === 'speaker' ? 'network' : 'rooms';
+  return `<div class="head">
+    <button class="ib back" aria-label="Back" title="Back" data-act="page" data-id="${parent}">${icon('caret-left')}</button>
+    <div class="titles"><div class="name">${title}</div></div>
+    ${ui.page === 'network' ? `<button class="ib" aria-label="Search for speakers again" title="Search for speakers again" data-act="page" data-id="rooms">${icon('arrow-clockwise')}</button>` : ''}
+  </div>`;
+}
+
+function artwork(g) {
+  if (g.now && g.now.lineIn) {
+    // The label keeps turning from where it was, however often this is redrawn.
+    return `<div class="record">${icon('record-sheen').replace('class="i"', 'class="i sheen"')}<i class="i label" style="--i:url(icons/record-label.svg);animation-delay:-${(seconds() % 1.8).toFixed(2)}s"></i></div>`;
+  }
+  if (g.now && g.now.art) return `<img class="art" src="${esc(g.now.art)}" alt="">`;
+  if (g.playing) return `<div class="art note">${icon('music-notes')}</div>`;
+  return `<div class="art idle">${speakerIcon(speaker(g.members[0]).model)}</div>`;
+}
+
+function editor(g) {
+  const head = speaker(g.members[0]);
+  const rows = SPEAKERS.filter(s => s.id !== g.id).map(s => {
+    const member = g.members.includes(s.id);
+    const tick = ui.busy.has(s.id) ? '<span class="tick busy"><span class="spin"></span></span>'
+      : `<span class="tick">${member ? icon('check') : ''}</span>`;
+    return `<button class="member" role="checkbox" aria-checked="${member}" data-act="member" data-id="${s.id}" data-room="${g.id}">${tick}${esc(s.name)}</button>`;
+  }).join('');
+  return `<div class="editor"><div class="cap">Play ${esc(head.name)} together with</div>${rows}</div>`;
+}
+
+function card(g) {
+  const name = esc(displayName(g));
+  const text = esc(subtitle(g) || 'Nothing playing');
+  const titles = g.playing
+    ? `<div class="room"><div class="n">${name}</div><div class="s marquee"><span style="animation-delay:-${(seconds() % 16).toFixed(2)}s">${text}</span></div></div>`
+    : `<div class="room titles-btn" role="button" tabindex="0" aria-label="Hide controls for ${name}" data-act="collapse" data-id="${g.id}"><div class="n">${name}</div><div class="s">${text}</div></div>`;
+  const volume = volumeOf(g);
+  const linked = ui.editing === g.id || g.members.length > 1;
+  return `<div class="panel card${g.playing ? ' playing' : ''}">
+    <div class="line">
+      ${artwork(g)}${titles}
+      <div class="transport">
+        <button class="ib" style="--d:28px" aria-label="Previous" title="Previous" data-act="skip" data-id="${g.id}">${icon('skip-back')}</button>
+        <button class="ib toggle" aria-label="${g.playing ? 'Pause' : 'Play'}" title="${g.playing ? 'Pause' : 'Play'}" data-act="toggle" data-id="${g.id}"><i class="i"></i></button>
+        <button class="ib" style="--d:28px" aria-label="Next" title="Next" data-act="skip" data-id="${g.id}">${icon('skip-forward')}</button>
+      </div>
+    </div>
+    <div class="line tight">
+      <button class="ib${g.muted ? ' dim' : ''}" style="--d:28px" aria-label="${g.muted ? 'Unmute' : 'Mute'}" title="${g.muted ? 'Unmute' : 'Mute'}" data-act="mute" data-id="${g.id}">${icon(g.muted ? 'speaker-slash' : 'speaker-high')}</button>
+      <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" aria-label="${name} volume" data-id="${g.id}">
+      <span class="vol">${volume}</span>
+      <button class="ib ${linked ? 'grouped' : 'dim'}" style="--d:28px" aria-label="Group rooms" title="Group rooms" data-act="edit" data-id="${g.id}">${icon('link-simple')}</button>
+    </div>
+    ${ui.editing === g.id ? editor(g) : ''}
+  </div>`;
+}
+
+function row(g) {
+  const name = esc(displayName(g));
+  const volume = volumeOf(g);
+  const text = subtitle(g);
+  return `<div class="panel row">
+    <div class="who" role="button" tabindex="0" aria-label="Show controls for ${name}" data-act="expand" data-id="${g.id}">
+      ${speakerIcon(speaker(g.members[0]).model)}
+      <span class="t"><span class="n">${name}</span>${text ? `<span class="s">${esc(text)}</span>` : ''}</span>
+    </div>
+    <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" aria-label="${name} volume" data-id="${g.id}">
+    <button class="ib play" aria-label="Play" title="Play" data-act="toggle" data-id="${g.id}">${icon('play')}</button>
+    <button class="ib ${g.members.length > 1 ? 'grouped' : 'link'}" style="--d:28px" aria-label="Group rooms" title="Group rooms" data-act="edit" data-id="${g.id}">${icon('link-simple')}</button>
+  </div>`;
+}
+
+const roomsPage = () => `<div class="body"><div class="rooms">${sortedGroups().map(g => isFull(g) ? card(g) : row(g)).join('')}</div></div>`;
+
+function mediaRow(kind, index, title, description, art) {
+  const tile = art ? `<img class="art" src="${esc(art)}" alt="" loading="lazy">`
+    : `<div class="art">${icon(kind === 'line-in' ? 'record-label' : 'music-notes')}</div>`;
+  return `<button class="media" aria-label="Play ${esc(title)}" data-act="media" data-kind="${kind}" data-id="${index}">
+    ${tile}<span class="t"><b>${esc(title)}</b><span>${esc(description)}</span></span>${icon('play')}
+  </button>`;
+}
+
+function mediaPage() {
+  const rooms = sortedGroups();
+  const target = (rooms.find(g => g.id === ui.target) || rooms[0]).id;
+  const chips = rooms.map(g =>
+    `<button class="pill" role="radio" aria-checked="${g.id === target}" data-act="target" data-id="${g.id}">${esc(displayName(g))}</button>`).join('');
+  const lineIns = SPEAKERS.filter(s => hasLineIn(s.model));
+  const library = favourites === null
+    ? '<div class="wait"><span class="spin big"></span></div>'
+    : `<div class="sect" style="padding-top:8px">Favourites</div>${favourites.map((a, i) => mediaRow('favourite', i, a.t, a.a, 'https://assets.russ.fm' + a.i)).join('')}
+       <div class="sect" style="padding-top:8px">Playlists</div>${PLAYLISTS.map((name, i) => mediaRow('playlist', i, name, 'Sonos playlist')).join('')}`;
+  return `<div class="body"><div class="pagebody" style="gap:4px">
+    <div class="sect">Play in</div><div class="chips" role="radiogroup" aria-label="Play in" style="padding:4px 0">${chips}</div>
+    ${library}
+    <div class="sect" style="padding-top:8px">Line-in</div>${lineIns.map(s => mediaRow('line-in', s.id, s.name, 'Line-in')).join('')}
+    <div class="note">To browse a streaming service, save what you want from it as a Sonos favourite: speakers do not share a service's full catalogue.</div>
+  </div></div>`;
+}
+
+function spk(model, size, playing, missing, delay = 0) {
+  return `<span class="spk${playing ? ' on' : ''}${missing ? ' missing' : ''}" style="--s:${size}px;--hd:-${delay}s">${speakerIcon(model)}</span>`;
+}
+
+function mapView() {
+  const { cards, height } = layout();
+  const wired = cards.filter(c => c.wired).length;
+  const devices = cards.reduce((sum, c) => sum + Math.max(c.parts.length, 1), 0);
+  const fresh = ui.mapFresh;
+
+  // Each link runs down the trunk from the hub, round a bend, and across.
+  const links = cards.map((c, order) => {
+    const y = c.top + 23;
+    const d = `M26 44V${y - 10}A10 10 0 0 0 36 ${y}H58`;
+    const length = (y - 54) + 15.7 + 22;
+    const start = fresh ? order * 0.045 : 0;
+    const drawn = fresh
+      ? `stroke-dasharray="${length}" stroke-dashoffset="${length}"><animate attributeName="stroke-dashoffset" to="0" dur="0.45s" begin="${start}s" fill="freeze" calcMode="spline" keySplines="0.2 0.8 0.2 1" keyTimes="0;1" values="${length};0"/></path>`
+      : '/>';
+    const line = `<mask id="draw${order}" maskUnits="userSpaceOnUse" x="0" y="0" width="348" height="${height}"><path d="${d}" fill="none" stroke="#fff" stroke-width="6" ${drawn}</mask>
+      <path d="${d}" fill="none" mask="url(#draw${order})" style="stroke:${c.wired ? 'var(--accent)' : 'var(--text-faint)'}" stroke-width="${c.wired ? 1.8 : 1.2}" ${c.wired ? '' : 'stroke-dasharray="3 3"'} opacity=".85"/>`;
+    if (!c.playing) return line;
+    // Audio on its way: pulses run from the hub to whatever is playing.
+    const period = (length + 46) / 110;
+    const arrive = (length / (length + 46)).toFixed(3);
+    const pulse = offset => `<g opacity="0"><circle r="5" style="fill:var(--accent)" opacity=".22"/><circle r="2.4" style="fill:var(--accent)"/>
+      <animateMotion path="${d}" dur="${period}s" begin="${(start + 0.45 + offset * period).toFixed(2)}s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;${arrive};1" calcMode="linear"/>
+      <animate attributeName="opacity" dur="${period}s" begin="${(start + 0.45 + offset * period).toFixed(2)}s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.06;${(arrive - 0.06).toFixed(3)};${arrive};1"/></g>`;
+    return line + pulse(0) + pulse(0.5);
+  }).join('');
+
+  const boxes = cards.map((c, index) => {
+    const single = !c.parts.length;
+    const badge = c.groupedWith ? `<span class="badge">${c.playing ? 'Playing with' : 'Grouped with'} ${c.groupedWith}</span>` : '';
+    const rows = Array.from({ length: c.rows }, (_, r) => `<div class="prow">${c.parts.filter(p => p.row === r).map(p =>
+      `<button class="part${p.missing ? ' missing' : ''}" aria-label="Details for ${esc(p.title)}, ${esc(p.detail)}" data-act="node" data-id="${p.id}">
+        ${spk(p.model, 18, c.playing && !p.missing, p.missing, p.span === 'right' ? 0.9 : 0)}
+        <span class="t"><b>${esc(p.title)}</b><span>${esc(p.detail)}</span></span>
+      </button>`).join('')}</div>`).join('');
+    return `<div class="mcard${c.playing ? ' playing' : ''}" style="top:${c.top}px;height:${c.height}px;animation-delay:${(0.2 + index * 0.045).toFixed(3)}s">
+      <button class="mhead${single ? '' : ' multi'}" aria-label="Details for ${esc(c.title)}, ${esc(c.detail)}" data-act="node" data-id="${c.id}">
+        ${single ? spk(c.model, 24, c.playing, false, index * 0.3) : ''}
+        <span class="t"><b>${esc(c.title)}</b><span>${esc(c.detail)}</span></span>${badge}
+      </button>
+      ${single ? '' : `<div class="parts">${rows}</div>`}
+    </div>`;
+  }).join('');
+
+  const grouped = groups.some(g => g.members.length > 1);
+  return `<div class="map${fresh ? '' : ' settled'}" style="height:${height}px">
+      <svg viewBox="0 0 348 ${height}" aria-hidden="true">${links}</svg>
+      <span class="hub">${icon('wifi-high')}</span>
+      <div class="hubtext"><b>Your network</b><span>${cards.length} rooms · ${devices} devices · ${wired} on Ethernet</span></div>
+      ${boxes}
+    </div>
+    <div class="legend"><span><i></i>Ethernet</span><span><i class="w"></i>Wireless</span>${grouped ? '<span><i class="g"></i>Grouped</span>' : ''}</div>`;
+}
+
+function listView() {
+  const nodes = sortedNodes();
+  const wired = nodes.filter(n => n.wired).length;
+  const items = nodes.map(node => {
+    const open = ui.inspecting.has(node.id);
+    const kind = node.bondedTo ? `${node.model} · bonded` : node.model;
+    const where = node.missing ? link(node) : band(node) ? `${connection(node)} · ${band(node)}` : connection(node);
+    const details = !open ? '' : `<div class="facts">${facts(node).flatMap(([, list]) => list).map(([label, value]) =>
+      `<div><span>${label}</span><b>${esc(value)}</b></div>`).join('')}${ui.asked.has(node.id) ? '' : '<div style="justify-content:center;padding-top:4px"><span class="spin"></span></div>'}</div>`;
+    return `<div class="panel node">
+      <button class="nhead${node.bondedTo ? ' bonded' : ''}" aria-expanded="${open}" aria-label="Details for ${esc(node.room)}, ${esc(kind)}" data-act="inspect" data-id="${node.id}">
+        ${speakerIcon(node.model)}
+        <span class="t"><div><b>${esc(node.room)}</b><em>${esc(kind)}</em></div><div>${esc(where)}</div>${node.ip ? `<div>${node.ip}</div>` : ''}</span>
+        <span class="dot${node.wired ? ' wired' : ''}"></span><i class="i caret" style="--i:url(icons/caret-down.svg)"></i>
+      </button>${details}
+    </div>`;
+  }).join('');
+  return `<div class="sect" style="color:var(--text-faint);padding-bottom:8px">${nodes.length} speakers · ${wired} on Ethernet · ${nodes.length - wired} wireless</div>
+    <div style="display:flex;flex-direction:column;gap:8px">${items}</div>`;
+}
+
+function networkPage() {
+  const map = ui.networkView === 'map';
+  const views = ['map', 'list'].map(v =>
+    `<button role="radio" aria-checked="${v === ui.networkView}" data-act="view" data-id="${v}">${v === 'map' ? 'Map' : 'List'}</button>`).join('');
+  return `<div class="toolbar">
+      <div class="seg" role="radiogroup" aria-label="View">${views}</div>
+      ${map ? `<button class="pill" data-act="copy"><span>Copy as Mermaid</span>${icon('copy')}</button>` : ''}
+    </div>
+    <div class="body"><div style="padding:0 12px 12px">${map ? mapView() : listView()}</div></div>`;
+}
+
+function speakerPage() {
+  const node = NODES.find(n => n.id === ui.selected);
+  const what = [node.role && ROLES[node.role].name, node.model].filter(Boolean).join(' · ');
+  const sections = facts(node).map(([title, list]) =>
+    `<div class="sect" style="padding-top:4px">${title}</div><div class="panel factpanel">${list.map(([label, value]) =>
+      `<div class="factrow"><span>${label}</span><b>${esc(value)}</b></div>`).join('')}</div>`).join('');
+  return `<div class="body"><div class="pagebody">
+    <div class="who2"><span class="tile"${node.missing ? ' style="color:var(--text-faint)"' : ''}>${speakerIcon(node.model)}</span>
+      <div><b>${esc(node.room)}</b><span>${esc(what)}</span><span${node.missing ? ' class="gone"' : ''}>${esc(link(node))}</span></div></div>
+    ${sections}
+    ${ui.asked.has(node.id) ? '' : '<div class="wait" style="padding:12px 0"><span class="spin"></span></div>'}
+  </div></div>`;
+}
+
+// The height the popover wants, as the app works it out.
+function preferredHeight() {
+  const rooms = Math.min(640, Math.max(280, 66 + groups.reduce((sum, g) => sum + (isFull(g) ? 122 : 52) + 8, 0) + 36));
+  if (ui.page !== 'rooms') return Math.max(rooms, 520);
+  // Unlike the app, grow to show the group editor: here there is room to.
+  return Math.min(640, rooms + (ui.editing ? 37 + (SPEAKERS.length - 1) * 34 : 0));
+}
+
+function render() {
+  const body = view.querySelector('.body');
+  const scroll = body ? body.scrollTop : 0;
+  const samePage = view.dataset.page === ui.page;
+
+  const onSettings = ui.page === 'settings';
+  view.hidden = onSettings;
+  settings.hidden = !onSettings;
+  if (!onSettings) {
+    view.innerHTML = header() + { rooms: roomsPage, media: mediaPage, network: networkPage, speaker: speakerPage }[ui.page]();
+    if (samePage) view.querySelector('.body').scrollTop = scroll;
+  }
+  view.dataset.page = ui.page;
+  // A line only scrolls when it is too long to show at once.
+  for (const line of view.querySelectorAll('.marquee')) {
+    line.classList.toggle('fits', line.firstElementChild.offsetWidth - 32 <= line.clientWidth);
+  }
+  popover.style.height = preferredHeight() + 'px';
+  ui.mapFresh = false;
+}
+
+// ---- what the buttons do ----
+
+// A speaker takes a moment to answer when asked about itself.
+function ask(id) {
+  if (ui.asked.has(id)) return;
+  setTimeout(() => { ui.asked.add(id); render(); }, 500);
+}
+
+// Speakers take a second or so to agree on a new grouping.
+function regroup(id, change) {
+  if (ui.busy.has(id)) return;
+  ui.busy.add(id);
+  render();
+  setTimeout(() => {
+    ui.busy.delete(id);
+    change();
+    render();
+  }, 900);
+}
+
+function leave(id) {
+  const from = groupOf(id);
+  from.members = from.members.filter(member => member !== id);
+  if (!from.members.length) groups = groups.filter(g => g !== from);
+  // A room whose lead speaker left carries on under the next one.
+  else if (from.id === id) {
+    if (ui.editing === id) ui.editing = from.members[0];
+    from.id = from.members[0];
+  }
+}
+
+const actions = {
+  page(id) {
+    if (id === 'network' && ui.page !== 'speaker') ui.mapFresh = true;
+    ui.page = id;
+  },
+  toggle(id) {
+    const g = group(id);
+    g.playing = !g.playing;
+    // Pausing keeps the card open, so play is right where pause was.
+    if (!g.playing) ui.expanded.add(id);
+    else if (!g.now) g.now = albumNow();
+  },
+  skip(id) {
+    const g = group(id);
+    if (!(g.now && g.now.lineIn)) g.now = albumNow();
+  },
+  mute(id) { const g = group(id); g.muted = !g.muted; },
+  expand(id) { ui.expanded.add(id); },
+  collapse(id) { ui.expanded.delete(id); if (ui.editing === id) ui.editing = null; },
+  edit(id) { ui.editing = ui.editing === id ? null : id; },
+  member(id, el) {
+    const room = el.dataset.room;
+    if (group(room).members.includes(id)) {
+      regroup(id, () => {
+        leave(id);
+        groups.push({ id, members: [id], playing: false, muted: false, now: null });
+      });
+    } else {
+      regroup(id, () => {
+        leave(id);
+        ui.expanded.delete(id);
+        group(room).members.push(id);
+      });
+    }
+    return false;
+  },
+  target(id) { ui.target = id; },
+  media(id, el) {
+    const rooms = sortedGroups();
+    const g = rooms.find(room => room.id === ui.target) || rooms[0];
+    const kind = el.dataset.kind;
+    if (kind === 'line-in') g.now = { title: speaker(id).name, subtitle: 'Line-in', lineIn: true };
+    else if (kind === 'favourite') {
+      const album = favourites[id];
+      g.now = { title: album.t, subtitle: album.a, art: 'https://assets.russ.fm' + album.i };
+    } else g.now = albumNow();
+    g.playing = true;
+    // Back to the rooms, where it is about to start playing.
+    ui.page = 'rooms';
+  },
+  view(id) { ui.networkView = id; ui.mapFresh = true; },
+  copy(_, el) {
+    const done = () => {
+      el.classList.add('done');
+      el.innerHTML = `<span>Copied</span>${icon('check')}`;
+      setTimeout(() => {
+        el.classList.remove('done');
+        el.innerHTML = `<span>Copy as Mermaid</span>${icon('copy')}`;
+      }, 1600);
+    };
+    navigator.clipboard.writeText(mermaid()).then(done, done);
+    return false;
+  },
+  node(id) { ui.selected = id; ui.page = 'speaker'; ask(id); },
+  inspect(id) {
+    if (!ui.inspecting.delete(id)) { ui.inspecting.add(id); ask(id); }
+  },
+};
+
+function act(event) {
+  const el = event.target.closest('[data-act]');
+  if (!el || !popover.contains(el)) return;
+  if (actions[el.dataset.act](el.dataset.id, el) !== false) render();
+}
+popover.addEventListener('click', act);
+popover.addEventListener('keydown', event => {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[role="button"][data-act]')) {
+    event.preventDefault();
+    act(event);
+  }
+  // Escape steps back out, as in the app.
+  if (event.key === 'Escape' && ui.page !== 'rooms') {
+    actions.page(ui.page === 'speaker' ? 'network' : 'rooms');
+    render();
+  }
+});
+
+// Dragging a slider moves every speaker in the room, without a redraw.
+popover.addEventListener('input', event => {
+  const slider = event.target;
+  if (slider.type !== 'range') return;
+  const g = group(slider.dataset.id);
+  if (!g) return;
+  for (const id of g.members) speaker(id).volume = +slider.value;
+  slider.style.setProperty('--v', slider.value + '%');
+  const readout = slider.nextElementSibling;
+  if (readout && readout.classList.contains('vol')) readout.textContent = slider.value;
+});
+
+render();
+
+// Albums come from russ.fm: albums.json is a small sample of its collection,
+// refreshed by the deploy workflow. Without it, the line-in record plays on.
+fetch('albums.json').then(response => response.json()).then(list => {
+  albums = list;
+  favourites = [...list].sort(() => Math.random() - 0.5).slice(0, 5);
+  const first = groups.find(g => g.playing);
+  const now = albumNow();
+  const cover = new Image();
+  cover.onload = () => { if (first && first.now && first.now.lineIn) first.now = now; render(); };
+  cover.onerror = () => render();
+  cover.src = now.art;
+}).catch(() => { favourites = []; render(); });
+})();
