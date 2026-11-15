@@ -414,11 +414,21 @@ const roomsPage = () => ui.searching
   : `<div class="body"><div class="rooms">${sortedGroups().map(g => isFull(g) ? card(g) : row(g)).join('')}</div></div>`;
 
 function mediaRow(kind, index, title, description, art) {
+  // A line-in is a record; anything else without artwork gets a note.
   const tile = art ? `<img class="art" src="${esc(art)}" alt="" loading="lazy">`
-    : `<div class="art">${icon(kind === 'line-in' ? 'record-label' : 'music-notes')}</div>`;
-  return `<button class="media" aria-label="Play ${esc(title)}" data-act="media" data-kind="${kind}" data-id="${index}">
-    ${tile}<span class="t"><b>${esc(title)}</b><span>${esc(description)}</span></span>${icon('play')}
+    : kind === 'line-in' ? `<div class="record">${icon('record-sheen').replace('class="i"', 'class="i sheen"')}<i class="i label" style="--i:url(icons/record-label.svg)"></i></div>`
+    : `<div class="art note">${icon('music-notes')}</div>`;
+  const what = kind === 'line-in' ? 'Line-in' : 'Album or playlist';
+  return `<button class="media" aria-label="Play ${esc(title)} (${what})" data-act="media" data-kind="${kind}" data-id="${index}">
+    ${tile}<span class="t"><b>${esc(title)}</b><span>${esc(description)}</span></span><span class="go">${icon('play')}</span>
   </button>`;
+}
+
+// One card per section, its rows divided by hairlines.
+function mediaSection(name, rows) {
+  if (!rows.length) return '';
+  return `<div class="secthead"><span class="sect">${name}</span><span class="count">${rows.length}</span></div>
+    <div class="panel medialist">${rows.join('')}</div>`;
 }
 
 function mediaPage() {
@@ -429,12 +439,12 @@ function mediaPage() {
   const lineIns = SPEAKERS.filter(s => hasLineIn(s.model));
   const library = favourites === null
     ? '<div class="wait"><span class="spin big"></span></div>'
-    : `<div class="sect" style="padding-top:8px">Favourites</div>${favourites.map((a, i) => mediaRow('favourite', i, a.t, a.a, 'https://assets.russ.fm' + a.i)).join('')}
-       <div class="sect" style="padding-top:8px">Playlists</div>${PLAYLISTS.map((name, i) => mediaRow('playlist', i, name, 'Sonos playlist')).join('')}`;
-  return `<div class="body"><div class="pagebody" style="gap:4px">
-    <div class="sect">Play in</div><div class="chips" role="radiogroup" aria-label="Play in" style="padding:4px 0">${chips}</div>
+    : mediaSection('Favourites', favourites.map((a, i) => mediaRow('favourite', i, a.t, a.a, 'https://assets.russ.fm' + a.i)))
+      + mediaSection('Playlists', PLAYLISTS.map((name, i) => mediaRow('playlist', i, name, 'Sonos playlist')));
+  return `<div class="body"><div class="pagebody">
+    <div class="sect">Play in</div><div class="panel chips" role="radiogroup" aria-label="Play in">${chips}</div>
     ${library}
-    <div class="sect" style="padding-top:8px">Line-in</div>${lineIns.map(s => mediaRow('line-in', s.id, s.name, 'Line-in')).join('')}
+    ${mediaSection('Line-in', lineIns.map(s => mediaRow('line-in', s.id, s.name, 'Line-in')))}
     <div class="note">To browse a streaming service, save what you want from it as a Sonos favourite: speakers do not share a service's full catalogue.</div>
   </div></div>`;
 }
@@ -763,8 +773,39 @@ popover.addEventListener('input', event => {
 
 render();
 
+// A cover that will not load gives way to the note the app shows when
+// there is no artwork. (Errors do not bubble, so this listens on the way down.)
+popover.addEventListener('error', event => {
+  const cover = event.target;
+  if (!cover.matches || !cover.matches('img.art')) return;
+  const note = document.createElement('div');
+  note.className = 'art note';
+  note.innerHTML = icon('music-notes');
+  cover.replaceWith(note);
+}, true);
+
+// The menu bar: its icon shows and hides the popover, as a left-click on the
+// real one does, and its clock keeps the time.
+const tray = document.getElementById('tray');
+function show(open) {
+  popover.classList.toggle('closed', !open);
+  popover.inert = !open;
+  tray.setAttribute('aria-pressed', open);
+}
+tray.addEventListener('click', () => show(popover.classList.contains('closed')));
+
+const clock = document.getElementById('clock');
+function tick() {
+  const now = new Date();
+  clock.textContent = now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+    + ' ' + now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+tick();
+setInterval(tick, 15000);
+
 // The page's own "Change theme" button opens the app's Settings page.
 document.getElementById('change-theme').addEventListener('click', () => {
+  show(true);
   actions.page('settings');
   render();
   popover.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

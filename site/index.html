@@ -94,13 +94,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   background: var(--control); border: 1px solid var(--panel-edge);
   transition: transform .15s ease, background-color .15s ease;
 }
+.btn .i { font-size: 18px; }
 .btn:hover { background: var(--control-hover); }
 .btn:active { transform: scale(.97); }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
 
 /* ---- the one screen ---- */
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 72px; align-items: center; min-height: calc(100vh - 64px); min-height: calc(100svh - 64px); padding-top: 40px; padding-bottom: 40px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 72px; align-items: center; min-height: calc(100vh - 64px); min-height: calc(100svh - 64px); padding-top: 24px; padding-bottom: 24px; }
 h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.03; letter-spacing: -.035em; font-weight: 750; margin: 28px 0 16px; text-wrap: balance; }
 h1 em { font-style: normal; }
 .lede { font-size: 19px; color: rgb(255 255 255 / .82); max-width: 24em; text-wrap: pretty; }
@@ -108,13 +109,36 @@ h1 em { font-style: normal; }
 /* On the wallpaper, not the glass: white whatever the theme. */
 .btn.ghost { color: #fff; background: rgb(255 255 255 / .14); border-color: rgb(255 255 255 / .32); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 .btn.ghost:hover { background: rgb(255 255 255 / .24); }
+/* Two buttons joined into one. */
+.split { display: inline-flex; }
+.split .btn:first-child { border-radius: 99px 0 0 99px; padding-right: 16px; }
+.split .btn:last-child { border-radius: 0 99px 99px 0; border-left: 0; padding-left: 16px; }
 
 /* ---- the popover, drawn to the app's own measurements ---- */
-.stage { width: 372px; max-width: 100%; justify-self: end; min-height: 640px; }
+.stage { width: 372px; max-width: 100%; justify-self: end; min-height: 678px; }
+/* A stretch of the macOS menu bar, for the popover to hang from. It is the
+   desktop's, not the app's, so it does not take the theme. */
+.menubar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 14px;
+  height: 30px; margin-bottom: 8px; padding: 0 12px 0 6px;
+  font-size: 13px; color: #fff;
+  background: rgb(255 255 255 / .16); border: solid rgb(255 255 255 / .22); border-width: 0 0 1px;
+  /* Square at the right; the left fades away, as if the bar carried on. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 55%);
+          mask-image: linear-gradient(90deg, transparent, #000 55%);
+  -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4);
+}
+.menubar .i { font-size: 16px; }
+.menubar .tray { display: grid; place-items: center; width: 32px; height: 22px; border-radius: 6px; color: #fff; }
+.menubar .tray:hover { background: rgb(255 255 255 / .14); }
+.menubar .tray[aria-pressed="true"] { background: rgb(255 255 255 / .26); }
+.menubar time { font-variant-numeric: tabular-nums; }
+.popover { transform-origin: 85% 0; transition: height .28s cubic-bezier(.2, .8, .2, 1), opacity .16s ease, transform .16s ease; }
+.popover.closed { opacity: 0; transform: translateY(-6px) scale(.98); pointer-events: none; }
 .popover {
   position: relative; overflow: hidden;
   display: flex; flex-direction: column;
-  height: 472px; transition: height .28s cubic-bezier(.2, .8, .2, 1);
+  height: 472px;
   border-radius: 18px;
   box-shadow: 0 30px 80px -20px rgb(0 0 0 / .45), 0 8px 24px rgb(0 0 0 / .18);
   font-size: 13px; line-height: 1.35;
@@ -196,20 +220,26 @@ input[type="range"].quiet { --fill: var(--text-faint); }
 .pagebody > * { flex: none; }
 .sect { padding: 0 4px; font-size: 11px; color: var(--text-dim); }
 .note { padding: 8px 4px 0; font-size: 11px; color: var(--text-faint); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 99px; font-size: 12px; background: var(--control); border: 1px solid var(--panel-edge); }
 .pill:hover { background: var(--control-hover); }
 .pill[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .pill.done { color: var(--accent); }
-.media { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px; border-radius: 12px; text-align: left; width: 100%; }
+.secthead { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
+.secthead .count { padding: 0 4px; font-size: 11px; color: var(--text-faint); }
+.medialist { display: flex; flex-direction: column; overflow: hidden; }
+.media { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px 0 8px; text-align: left; width: 100%; }
+.media + .media { border-top: 1px solid var(--divider); }
 .media:hover { background: var(--control); }
-.media .art { width: 36px; height: 36px; border-radius: 8px; font-size: 18px; }
-.media div.art { background: var(--control); color: var(--text-dim); }
-.media .t { flex: 1; min-width: 0; }
+.media:active { background: var(--control-hover); }
+.media .art, .media .record { width: 40px; height: 40px; }
+.media .art { border-radius: 9px; font-size: 18px; }
+.media div.art.note { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.media .t { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .media .t b, .media .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .media .t b { font-size: 13px; font-weight: 500; }
 .media .t span { font-size: 11px; color: var(--text-dim); }
-.media > .i { font-size: 12px; color: var(--text-faint); }
+.media .go { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--control); font-size: 11px; }
 .toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 12px 8px; }
 .toolbar .seg { width: 132px; grid-template-columns: 1fr 1fr; gap: 4px; }
 
@@ -334,7 +364,14 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .theme[aria-checked="true"] .i { visibility: visible; }
 .appearance { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .appearance .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.appearance .hint { font-size: 11px; color: var(--text-dim); }
+.appearance .hint, .general .hint { font-size: 11px; color: var(--text-dim); }
+.general { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+.general > div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.switch { display: flex; flex: none; align-items: center; width: 38px; height: 22px; padding: 2px; border-radius: 99px; background: var(--control-active); transition: background-color .15s ease; }
+.switch::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 2px 3px rgb(0 0 0 / .2); }
+/* The knob rests at the right-hand end when the switch is on. */
+.switch[aria-checked="true"] { background: var(--accent); justify-content: flex-end; }
+.switch[aria-checked="true"]::before { background: var(--on-accent); }
 .settings > * { flex: none; }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 11px; background: var(--control); }
 .seg button { height: 26px; border-radius: 8px; font-size: 12px; color: var(--text-dim); transition: background-color .2s ease, color .2s ease; }
@@ -366,13 +403,21 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
       <h1>Sonos, in your <em>menu bar</em>.</h1>
       <p class="lede">Play, skip, volume and grouping for every room. macOS, Windows and Linux.</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
-        <button class="btn ghost" id="change-theme">Change theme</button>
+        <a class="btn primary" href="https://github.com/russmckendrick/sonibar"><i class="i" style="--i:url(icons/github.svg)"></i>Get it on GitHub</a>
+        <div class="split" role="group" aria-label="Theme">
+          <button class="btn ghost" id="change-theme"><i class="i" style="--i:url(icons/gear-six.svg)"></i>Change theme</button>
+          <button class="btn ghost" id="shuffle-theme" title="Pick another theme at random"><i class="i" style="--i:url(icons/shuffle.svg)"></i>Shuffle</button>
+        </div>
       </div>
     </div>
 
     <!-- A working model of the popover, driven by app.js. -->
     <div class="stage">
+      <div class="menubar">
+        <button class="tray" id="tray" aria-label="Show or hide Sonibar" aria-pressed="true" title="Show or hide Sonibar"><i class="i" style="--i:url(icons/sonibar.svg)"></i></button>
+        <i class="i" style="--i:url(icons/wifi-high.svg)" aria-hidden="true"></i>
+        <time id="clock" aria-hidden="true"></time>
+      </div>
       <div class="popover glass" role="group" aria-label="Interactive preview of the Sonibar popover">
         <div id="view"></div>
 
@@ -388,6 +433,11 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             <div class="panel appearance">
               <div class="top"><span>Background</span><span class="hint" data-hint></span></div>
               <div class="seg" role="radiogroup" aria-label="Background" data-backdrops></div>
+            </div>
+            <div class="label" style="padding-top:8px">General</div>
+            <div class="panel general">
+              <div><span>Start at login</span><span class="hint">Open Sonibar when you log in.</span></div>
+              <button class="switch" id="start-at-login" role="switch" aria-checked="false" aria-label="Start at login"></button>
             </div>
             <div class="label" style="padding-top:8px">About</div>
             <div class="panel appearance">
@@ -410,7 +460,7 @@ const HINTS = { clear: 'The desktop shows through.', frosted: 'A hint of the des
 const root = document.documentElement;
 document.getElementById('version').textContent = 'Sonibar ' + version;
 
-function choose(change) {
+function choose(change, remember = true) {
   Object.assign(root.dataset, change);
   const { theme, backdrop } = root.dataset;
   document.querySelectorAll('.theme').forEach(tile => tile.setAttribute('aria-checked', tile.dataset.slug === theme));
@@ -418,7 +468,7 @@ function choose(change) {
   document.querySelectorAll('[data-hint]').forEach(hint => hint.textContent = HINTS[backdrop] || '');
   // Only a choice the visitor made is remembered; otherwise each visit
   // gets a theme at random.
-  if (change) { try { localStorage.setItem('sonibar-choice', JSON.stringify({ theme, backdrop })); } catch (e) {} }
+  if (change && remember) { try { localStorage.setItem('sonibar-choice', JSON.stringify({ theme, backdrop })); } catch (e) {} }
 }
 
 document.querySelectorAll('[data-themes]').forEach(group => {
@@ -444,6 +494,19 @@ document.querySelectorAll('[data-backdrops]').forEach(group => {
   }
 });
 choose();
+
+// Start at login: the switch moves, but a web page has nothing to register.
+document.getElementById('start-at-login').addEventListener('click', event => {
+  const toggle = event.currentTarget;
+  toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') !== 'true');
+});
+
+// Shuffle: another theme at random, never the one already showing. It is
+// not remembered, so the next visit is a surprise again.
+document.getElementById('shuffle-theme').addEventListener('click', () => {
+  const others = themes.filter(theme => theme.slug !== root.dataset.theme);
+  choose({ theme: others[Math.floor(Math.random() * others.length)].slug }, false);
+});
 </script>
 <script src="app.js"></script>
 </body>
