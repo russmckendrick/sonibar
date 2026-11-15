@@ -214,7 +214,7 @@ pub fn section_label(glass: &Glass, text: &'static str) -> Div {
     div()
         .px_1()
         .text_size(px(11.0))
-        .text_color(glass.text_faint)
+        .text_color(glass.text_dim)
         .child(text)
 }
 

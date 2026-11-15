@@ -53,7 +53,7 @@ fn main() {
             (theme, page("media", Click::Media)),
             (theme, page("network", Click::Network)),
             (theme, page("network-details", Click::Node("E"))),
-            (theme, page("network-map-details", Click::MapNode("E"))),
+            (theme, page("speaker", Click::MapNode("E-part"))),
         ]);
     }
     shots.extend([
@@ -76,7 +76,7 @@ enum Click {
     Network,
     /// The network page's list, with this speaker's details opened.
     Node(&'static str),
-    /// The network page's map, with this speaker picked out.
+    /// The page of the speaker with this box on the network map.
     MapNode(&'static str),
 }
 

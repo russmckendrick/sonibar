@@ -7,15 +7,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Transformation, div, percentage, px,
+    Transformation, Window, div, percentage, px,
 };
 
 use super::glass::{self, Glass};
-use super::{NetworkView, PopoverView, map, speaker_icon};
+use super::{NetworkView, Page, PopoverView, map, speaker_icon};
 use crate::assets::AppIcon;
 use crate::household::Device;
 use crate::model::{self, SpeakerId};
-use crate::network::NetworkNode;
+use crate::network::{DeviceDetails, NetworkNode};
 
 impl PopoverView {
     pub(super) fn render_network(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
@@ -95,12 +95,6 @@ impl PopoverView {
                 .into_any_element()
         };
 
-        // On the map, the speaker picked out has its details pinned beneath.
-        let selected = map
-            .then_some(self.selected_node.as_ref())
-            .flatten()
-            .and_then(|id| nodes.iter().find(|node| &node.id == id));
-
         v_flex()
             .flex_1()
             .min_h_0()
@@ -115,31 +109,193 @@ impl PopoverView {
                     .pb_3()
                     .child(body),
             )
-            .when_some(selected, |page, node| {
-                page.child(
-                    div()
-                        .id("map-details")
-                        .flex_none()
-                        .max_h(px(190.0))
-                        .overflow_y_scroll()
-                        .border_t_1()
-                        .border_color(glass.divider)
-                        .child(self.render_details(node, glass, cx)),
-                )
-            })
             .into_any_element()
     }
 
-    /// Picks a speaker out on the map, or lets go of the one picked out.
-    pub(super) fn select_node(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
-        if self.selected_node.as_ref() == Some(speaker) {
-            self.selected_node = None;
-        } else {
-            self.selected_node = Some(speaker.clone());
-            self.household
-                .update(cx, |household, cx| household.load_device(speaker, cx));
-        }
-        cx.notify();
+    /// Opens a speaker's own page, asking it for the details it shows.
+    pub(super) fn open_speaker(
+        &mut self,
+        speaker: &SpeakerId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_node = Some(speaker.clone());
+        self.household
+            .update(cx, |household, cx| household.load_device(speaker, cx));
+        self.show(Page::Speaker, window, cx);
+    }
+
+    /// The speaker whose page is open, if it is still on the network.
+    pub(super) fn open_node(&self, cx: &Context<Self>) -> Option<NetworkNode> {
+        let id = self.selected_node.as_ref()?;
+        self.household
+            .read(cx)
+            .network()
+            .iter()
+            .find(|node| &node.id == id)
+            .cloned()
+    }
+
+    /// Everything one speaker has to say for itself, on a page of its own.
+    pub(super) fn render_speaker(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
+        let page = v_flex()
+            .id("speaker-page")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_2()
+            .px_3()
+            .pb_3();
+        let Some(node) = self.open_node(cx) else {
+            return page
+                .child(
+                    div()
+                        .px_1()
+                        .text_size(px(12.0))
+                        .text_color(glass.text_dim)
+                        .child("This speaker is no longer listed."),
+                )
+                .into_any_element();
+        };
+
+        let device = self.household.read(cx).device(&node.id).cloned();
+        let details = match &device {
+            Some(Device::Ready(details)) => Some(details),
+            _ => None,
+        };
+        let model = node.model.as_deref().unwrap_or_default();
+        let what = [
+            node.role.map(|role| role.name().to_owned()),
+            (!model.is_empty()).then(|| model.to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+
+        let sections: Vec<AnyElement> = fact_sections(&node, details)
+            .into_iter()
+            .filter(|(_, facts)| !facts.is_empty())
+            .map(|(title, facts)| {
+                v_flex()
+                    .gap_1()
+                    .child(glass::section_label(glass, title).pt_1())
+                    .child(
+                        glass::panel(glass).flex().flex_col().px_3().children(
+                            facts
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, (label, value))| {
+                                    h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .h(px(34.0))
+                                        .text_size(px(12.0))
+                                        .when(index > 0, |row| {
+                                            row.border_t_1().border_color(glass.divider)
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(glass.text_dim)
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(glass.text)
+                                                .child(value),
+                                        )
+                                }),
+                        ),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        page.child(
+            h_flex()
+                .items_center()
+                .gap_3()
+                .px_1()
+                .pb_1()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(56.0))
+                        .rounded(px(14.0))
+                        .border_1()
+                        .border_color(glass.panel_edge)
+                        .bg(glass.panel)
+                        .child(speaker_icon(model, 36.0).text_color(if node.missing {
+                            glass.text_faint
+                        } else {
+                            glass.text
+                        })),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(15.0))
+                                .font_semibold()
+                                .text_color(glass.text)
+                                .child(if node.room.is_empty() {
+                                    "Unnamed speaker".to_owned()
+                                } else {
+                                    node.room.clone()
+                                }),
+                        )
+                        .when(!what.is_empty(), |text| {
+                            text.child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .text_color(glass.text_dim)
+                                    .child(what),
+                            )
+                        })
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.0))
+                                .text_color(if node.missing {
+                                    glass.danger
+                                } else {
+                                    glass.text_dim
+                                })
+                                .child(node.link()),
+                        ),
+                ),
+        )
+        .children(sections)
+        .map(|page| match device {
+            Some(Device::Loading) | None => page.child(
+                h_flex()
+                    .justify_center()
+                    .py_3()
+                    .child(Spinner::new().color(glass.text_dim).small()),
+            ),
+            Some(Device::Unavailable) if !node.missing => page.child(
+                div()
+                    .px_1()
+                    .pt_1()
+                    .text_size(px(11.0))
+                    .text_color(glass.text_faint)
+                    .child("This speaker did not answer when asked for more."),
+            ),
+            _ => page,
+        })
+        .into_any_element()
     }
 
     fn toggle_inspecting(&mut self, speaker: &SpeakerId, cx: &mut Context<Self>) {
@@ -280,67 +436,9 @@ impl PopoverView {
             _ => None,
         };
 
-        let yes_no = |value: bool| if value { "Yes" } else { "No" }.to_owned();
-        // From the topology, which is already in hand.
-        let mut facts: Vec<(&'static str, String)> = Vec::new();
-        facts.extend(node.role.map(|role| ("Role", role.name().to_owned())));
-        facts.extend(node.battery.map(|battery| ("Battery", battery.describe())));
-        if node.missing {
-            facts.push((
-                "Status",
-                "Listed in this room, but not on the network".to_owned(),
-            ));
-        } else {
-            facts.push(("Connection", node.connection().to_owned()));
-        }
-        facts.extend(node.band().map(|band| ("Radio", band)));
-        facts.extend(node.ip.clone().map(|ip| ("IP address", ip)));
-        // From the speaker itself, once it has answered.
-        if let Some(details) = details {
-            facts.extend(details.mac.clone().map(|mac| ("MAC address", mac)));
-            facts.extend(
-                details
-                    .serial
-                    .clone()
-                    .map(|serial| ("Serial number", serial)),
-            );
-            facts.extend(
-                details
-                    .version
-                    .clone()
-                    .map(|version| ("Sonos version", version)),
-            );
-        }
-        facts.extend(node.software.clone().map(|build| ("Software build", build)));
-        facts.extend(
-            node.generation
-                .clone()
-                .map(|generation| ("System", generation)),
-        );
-        if let Some(details) = details {
-            facts.extend(
-                details
-                    .model_number
-                    .clone()
-                    .map(|number| ("Model number", number)),
-            );
-            facts.extend(details.series.clone().map(|series| ("Series", series)));
-            facts.extend(
-                details
-                    .hardware
-                    .clone()
-                    .map(|hardware| ("Hardware", hardware)),
-            );
-            facts.extend(
-                details
-                    .memory_mb
-                    .map(|memory| ("Memory", format!("{memory} MB"))),
-            );
-        }
-        if !node.missing {
-            facts.push(("AirPlay", yes_no(node.airplay)));
-            facts.push(("Microphone on", yes_no(node.microphone)));
-        }
+        let facts = fact_sections(node, details)
+            .into_iter()
+            .flat_map(|(_, facts)| facts);
 
         v_flex()
             .id(SharedString::from(format!("details-{}", node.id)))
@@ -350,7 +448,7 @@ impl PopoverView {
             .py_2()
             .border_t_1()
             .border_color(glass.divider)
-            .children(facts.into_iter().map(|(label, value)| {
+            .children(facts.map(|(label, value)| {
                 h_flex()
                     .items_start()
                     .justify_between()
@@ -382,4 +480,67 @@ impl PopoverView {
                 Some(Device::Ready(_)) => list,
             })
     }
+}
+
+/// What is known about a speaker, grouped under headings.
+///
+/// What the topology says is always there; what the speaker itself adds is
+/// filled in once it has answered.
+fn fact_sections(
+    node: &NetworkNode,
+    details: Option<&DeviceDetails>,
+) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
+    let yes_no = |value: bool| if value { "Yes" } else { "No" }.to_owned();
+    let from = |pick: fn(&DeviceDetails) -> Option<String>| details.and_then(pick);
+
+    let mut network: Vec<(&'static str, String)> = Vec::new();
+    if node.missing {
+        network.push((
+            "Status",
+            "Listed in this room, but not on the network".to_owned(),
+        ));
+    } else {
+        network.push(("Connection", node.connection().to_owned()));
+    }
+    network.extend(node.band().map(|band| ("Radio", band)));
+    network.extend(node.ip.clone().map(|ip| ("IP address", ip)));
+    network.extend(from(|details| details.mac.clone()).map(|mac| ("MAC address", mac)));
+
+    let mut speaker: Vec<(&'static str, String)> = Vec::new();
+    speaker.extend(node.role.map(|role| ("Role", role.name().to_owned())));
+    speaker.extend(node.battery.map(|battery| ("Battery", battery.describe())));
+    speaker.extend(
+        from(|details| details.model_number.clone()).map(|number| ("Model number", number)),
+    );
+    speaker.extend(from(|details| details.series.clone()).map(|series| ("Series", series)));
+    speaker.extend(from(|details| details.serial.clone()).map(|serial| ("Serial number", serial)));
+    speaker.extend(from(|details| details.hardware.clone()).map(|hardware| ("Hardware", hardware)));
+    speaker.extend(
+        details
+            .and_then(|details| details.memory_mb)
+            .map(|memory| ("Memory", format!("{memory} MB"))),
+    );
+
+    let mut software: Vec<(&'static str, String)> = Vec::new();
+    software
+        .extend(from(|details| details.version.clone()).map(|version| ("Sonos version", version)));
+    software.extend(node.software.clone().map(|build| ("Software build", build)));
+    software.extend(
+        node.generation
+            .clone()
+            .map(|generation| ("System", generation)),
+    );
+
+    let mut features: Vec<(&'static str, String)> = Vec::new();
+    if !node.missing {
+        features.push(("AirPlay", yes_no(node.airplay)));
+        features.push(("Microphone on", yes_no(node.microphone)));
+    }
+
+    vec![
+        ("Network", network),
+        ("Speaker", speaker),
+        ("Software", software),
+        ("Features", features),
+    ]
 }

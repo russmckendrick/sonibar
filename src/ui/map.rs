@@ -309,7 +309,6 @@ impl PopoverView {
         let shown = ease_out((elapsed - 0.2 - index as f32 * STAGGER) / 0.35);
         let halo = (elapsed / HALO_PERIOD + index as f32 * 0.17).fract();
         let single = card.parts.is_empty();
-        let selected = single && self.selected_node.as_ref() == Some(&card.id);
         let hover = glass.control_hover;
         let id = card.id.clone();
 
@@ -347,9 +346,7 @@ impl PopoverView {
             .opacity(shown.max(0.02))
             .rounded(px(13.0))
             .border_1()
-            .border_color(if selected {
-                glass.accent
-            } else if card.playing {
+            .border_color(if card.playing {
                 glass.accent.opacity(0.4)
             } else {
                 glass.panel_edge
@@ -373,7 +370,9 @@ impl PopoverView {
                     .rounded(px(12.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_node(&id, cx)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_speaker(&id, window, cx)),
+                    )
                     // A room of one speaker shows it here; a room of several
                     // shows them in the boxes beneath.
                     .when(single, |header| {
@@ -449,7 +448,6 @@ impl PopoverView {
         glass: &Glass,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.selected_node.as_ref() == Some(&part.id);
         let hover = glass.control_hover;
         let id = part.id.clone();
         let half = part.span != Span::Full;
@@ -467,17 +465,13 @@ impl PopoverView {
             .px_2()
             .rounded(px(9.0))
             .border_1()
-            .border_color(if selected {
-                glass.accent
-            } else {
-                glass.panel_edge
-            })
+            .border_color(glass.panel_edge)
             // A speaker that is not answering is drawn as an empty outline.
             .when(!part.missing, |tile| tile.bg(glass.control))
             .when(part.missing, |tile| tile.border_dashed())
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_node(&id, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_speaker(&id, window, cx)))
             .child(icon_with_halo(
                 &part.model,
                 18.0,

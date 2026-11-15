@@ -111,6 +111,8 @@ enum Page {
     Rooms,
     Media,
     Network,
+    /// One speaker's details, reached from the network map.
+    Speaker,
     Settings,
 }
 
@@ -122,11 +124,20 @@ enum NetworkView {
 }
 
 impl Page {
+    /// Where "back" leads from this page.
+    fn parent(self) -> Self {
+        match self {
+            Self::Speaker => Self::Network,
+            Self::Rooms | Self::Media | Self::Network | Self::Settings => Self::Rooms,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Rooms => "Sonibar",
             Self::Media => "Media",
             Self::Network => "Network",
+            Self::Speaker => "Speaker",
             Self::Settings => "Settings",
         }
     }
@@ -230,12 +241,14 @@ impl PopoverView {
         // the last time the page was open.
         match page {
             Page::Media => self.send(Command::LoadMedia, cx),
+            // Coming back from a speaker's page, the map is as it was left.
+            Page::Network if self.page == Page::Speaker => {}
             Page::Network => {
                 self.send(Command::LoadNetwork, cx);
                 // The map draws itself in afresh each time it is opened.
                 self.map_opened = Instant::now();
             }
-            Page::Rooms | Page::Settings => {}
+            Page::Rooms | Page::Speaker | Page::Settings => {}
         }
 
         // Grow or shrink by the difference between what the two pages want,
@@ -244,7 +257,9 @@ impl PopoverView {
             let rooms = preferred_height(self.household.read(cx));
             match page {
                 Page::Rooms => rooms,
-                Page::Media | Page::Network | Page::Settings => rooms.max(PAGE_HEIGHT),
+                Page::Media | Page::Network | Page::Speaker | Page::Settings => {
+                    rooms.max(PAGE_HEIGHT)
+                }
             }
         };
         let change = wanted(page) - wanted(self.page);
@@ -354,9 +369,9 @@ impl PopoverView {
                         .gap_2()
                         .ml(px(-4.0))
                         .child(
-                            glass::icon_button("back", AppIcon::Back, "Back to rooms", 30.0, glass)
+                            glass::icon_button("back", AppIcon::Back, "Back", 30.0, glass)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show(Page::Rooms, window, cx);
+                                    this.show(this.page.parent(), window, cx);
                                 })),
                         )
                         .child(
@@ -1089,9 +1104,7 @@ impl Render for PopoverView {
                 // Escape steps back out: from settings to rooms, then away.
                 match this.page {
                     Page::Rooms => window.remove_window(),
-                    Page::Media | Page::Network | Page::Settings => {
-                        this.show(Page::Rooms, window, cx);
-                    }
+                    page => this.show(page.parent(), window, cx),
                 }
             }))
             .overflow_hidden()
@@ -1121,6 +1134,7 @@ impl Render for PopoverView {
                 Page::Rooms => self.render_rooms(&glass, cx),
                 Page::Media => self.render_media(&glass, cx),
                 Page::Network => self.render_network(&glass, cx),
+                Page::Speaker => self.render_speaker(&glass, cx),
                 Page::Settings => self.render_settings(&glass, cx),
             })
     }
@@ -1717,13 +1731,15 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.click("network", cx);
-            // Picking a speaker pins its details under the map.
-            assert!(window.try_find("details-RINCON_A").is_none());
+            // Picking a speaker opens a page of its own.
+            assert!(window.try_find("speaker-page").is_none());
             window.click("map-node-RINCON_A", cx);
-            assert!(window.try_find("details-RINCON_A").is_some());
-            // Picking it again lets go of it.
-            window.click("map-node-RINCON_A", cx);
-            assert!(window.try_find("details-RINCON_A").is_none());
+            assert!(window.try_find("speaker-page").is_some());
+            assert!(window.try_find("map-node-RINCON_A").is_none());
+            // Back returns to the map, not all the way to the rooms.
+            window.click("back", cx);
+            assert!(window.try_find("speaker-page").is_none());
+            assert!(window.try_find("map-node-RINCON_A").is_some());
 
             window.click("copy-mermaid", cx);
         })

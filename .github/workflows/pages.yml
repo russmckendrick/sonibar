@@ -9,6 +9,8 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays: refresh the album sample
 
 permissions:
   contents: read
@@ -27,6 +29,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Sample albums for the now-playing card
+        # collection.json is 7 MB and sends no CORS header, so the page reads
+        # this small same-origin sample instead. On failure the committed
+        # sample is kept.
+        run: |
+          curl -fsSL https://russ.fm/collection.json \
+            | jq -c '.[] | select(.images_uri_release.medium) | {t: .release_name, a: .release_artist, i: .images_uri_release.medium}' \
+            | shuf -n 200 | jq -sc . > albums.tmp \
+            && [ "$(jq length albums.tmp)" -gt 0 ] && mv albums.tmp site/albums.json \
+            || echo "::warning::Could not refresh albums.json; using the committed copy"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
