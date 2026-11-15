@@ -38,6 +38,9 @@ pub enum Command {
     Previous(SpeakerId),
     SetVolume(SpeakerId, u8),
     SetMuted(SpeakerId, bool),
+    /// Sets one speaker's own volume, leaving the rest of its group alone.
+    SetSpeakerVolume(SpeakerId, u8),
+    SetSpeakerMuted(SpeakerId, bool),
     /// Adds a speaker to a room, so it plays in sync with it.
     Join {
         speaker: SpeakerId,
@@ -308,10 +311,56 @@ impl Session {
             Command::Next(room) => self.coordinator(room)?.next()?,
             Command::Previous(room) => self.coordinator(room)?.previous()?,
             Command::SetVolume(room, volume) => {
-                self.group(room)?
-                    .set_volume(u16::from((*volume).min(100)))?;
+                let group = self.group(room)?;
+                let volume = (*volume).min(100);
+                // Bonded speakers follow the one they are bonded to.
+                let speakers: Vec<sonos_sdk::Speaker> = group
+                    .members()
+                    .into_iter()
+                    .filter(|speaker| !self.hidden.contains(&model_id(&speaker.id)))
+                    .collect();
+
+                if speakers.len() > 1 {
+                    // Sonos's own group volume shifts every speaker by the
+                    // same amount, keeping any differences between them. This
+                    // slider is the one that evens them out: each speaker is
+                    // set to the same level. Every speaker is tried even if
+                    // one fails, so a single offline room does not leave the
+                    // rest behind.
+                    let mut failure = None;
+                    for speaker in &speakers {
+                        if let Err(error) = speaker.set_volume(volume) {
+                            failure.get_or_insert(error);
+                        }
+                    }
+                    let _ = group.volume.fetch();
+                    if let Some(error) = failure {
+                        return Err(error.into());
+                    }
+                } else {
+                    group.set_volume(u16::from(volume))?;
+                }
             }
-            Command::SetMuted(room, muted) => self.group(room)?.set_mute(*muted)?,
+            Command::SetMuted(room, muted) => {
+                let group = self.group(room)?;
+                group.set_mute(*muted)?;
+                for member in group.members() {
+                    let _ = member.mute.fetch();
+                }
+            }
+            Command::SetSpeakerVolume(speaker, volume) => {
+                self.speaker(speaker)?.set_volume((*volume).min(100))?;
+                // And one speaker's volume moves its group's.
+                if let Ok(group) = self.group(speaker) {
+                    let _ = group.volume.fetch();
+                }
+            }
+            Command::SetSpeakerMuted(speaker, muted) => {
+                self.speaker(speaker)?.set_mute(*muted)?;
+                if let Ok(group) = self.group(speaker) {
+                    let _ = group.mute.fetch();
+                }
+            }
             Command::Join { speaker, room } => {
                 let group = self.group(room)?;
                 if !group.member_ids.contains(&sdk_id(speaker)) {
@@ -467,6 +516,13 @@ impl Session {
         for group in groups {
             keep(group.volume.watch().map(|handle| Box::new(handle) as _));
             keep(group.mute.watch().map(|handle| Box::new(handle) as _));
+            // Within a group, each speaker's own volume is shown too.
+            if group.member_ids.len() > 1 {
+                for member in group.members() {
+                    keep(member.volume.watch().map(|handle| Box::new(handle) as _));
+                    keep(member.mute.watch().map(|handle| Box::new(handle) as _));
+                }
+            }
             if let Some(coordinator) = group.coordinator() {
                 keep(
                     coordinator
@@ -498,6 +554,10 @@ impl Session {
     }
 }
 
+fn model_id(speaker: &SdkSpeakerId) -> SpeakerId {
+    SpeakerId(speaker.as_str().to_owned())
+}
+
 fn sdk_id(speaker: &SpeakerId) -> SdkSpeakerId {
     SdkSpeakerId::new(speaker.0.clone())
 }
@@ -509,9 +569,30 @@ impl Session {
             return None;
         }
 
+        // Speakers playing together each keep a volume of their own, under
+        // the group's. A room on its own has only the one.
+        let grouped = group
+            .members()
+            .iter()
+            .filter(|speaker| {
+                !self
+                    .hidden
+                    .contains(&SpeakerId(speaker.id.as_str().to_owned()))
+            })
+            .count()
+            > 1;
         let member = |speaker: &sonos_sdk::Speaker| {
-            Member::new(speaker.id.as_str(), speaker.name.clone())
-                .with_model(speaker.model_name.clone())
+            let member = Member::new(speaker.id.as_str(), speaker.name.clone())
+                .with_model(speaker.model_name.clone());
+            if !grouped {
+                return member;
+            }
+            let volume = read(fresh, || speaker.volume.get(), || speaker.volume.fetch());
+            let muted = read(fresh, || speaker.mute.get(), || speaker.mute.fetch());
+            member.with_volume(
+                volume.map_or(0, |volume| volume.0.min(100)),
+                muted.is_some_and(|muted| muted.0),
+            )
         };
         let others = group
             .members()
@@ -600,8 +681,8 @@ fn describe_failure(command: &Command) -> String {
         Command::TogglePlayback(_) => "change playback",
         Command::Next(_) => "skip forward",
         Command::Previous(_) => "skip back",
-        Command::SetVolume(..) => "change the volume",
-        Command::SetMuted(..) => "change mute",
+        Command::SetVolume(..) | Command::SetSpeakerVolume(..) => "change the volume",
+        Command::SetMuted(..) | Command::SetSpeakerMuted(..) => "change mute",
         Command::Join { .. } => "group those rooms",
         Command::Leave(_) => "ungroup that room",
         Command::PlayMedia { .. } => "play that",
@@ -624,6 +705,10 @@ fn coalesce(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
             (
                 Message::Command(Command::SetVolume(queued, _)),
                 Message::Command(Command::SetVolume(new, _)),
+            )
+            | (
+                Message::Command(Command::SetSpeakerVolume(queued, _)),
+                Message::Command(Command::SetSpeakerVolume(new, _)),
             ) => queued == new,
             (
                 Message::SpeakerChanged | Message::Command(Command::Refresh),
@@ -664,6 +749,24 @@ mod tests {
             vec![
                 command(Command::SetVolume(room("b"), 40)),
                 command(Command::SetVolume(room("a"), 12)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_speaker_and_its_group_keep_separate_volume_commands() {
+        let batch = coalesce([
+            command(Command::SetSpeakerVolume(room("a"), 10)),
+            command(Command::SetVolume(room("a"), 40)),
+            command(Command::SetSpeakerVolume(room("a"), 12)),
+            command(Command::SetSpeakerVolume(room("b"), 5)),
+        ]);
+        assert_eq!(
+            batch,
+            vec![
+                command(Command::SetVolume(room("a"), 40)),
+                command(Command::SetSpeakerVolume(room("a"), 12)),
+                command(Command::SetSpeakerVolume(room("b"), 5)),
             ]
         );
     }

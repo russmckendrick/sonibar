@@ -60,6 +60,7 @@ embedded_icons!(
         Copy => "copy",
         Expand => "caret-down",
         Link => "link-simple",
+        Unlink => "link-simple-break",
         List => "list-bullets",
         Map => "tree-structure",
         Mark => "sonibar",

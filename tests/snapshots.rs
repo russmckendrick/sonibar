@@ -49,6 +49,15 @@ fn main() {
     for theme in [ThemeId::System, ThemeId::CatppuccinMocha] {
         shots.extend([
             (theme, grouping()),
+            (
+                theme,
+                State {
+                    name: "group-speakers",
+                    click: Some(Click::Room(0)),
+                    extra_height: 130.0,
+                    ..rooms()
+                },
+            ),
             (theme, settings()),
             (theme, page("media", Click::Media)),
             (theme, page("network", Click::Network)),
@@ -72,6 +81,8 @@ fn main() {
 /// Something to click before the capture.
 enum Click {
     Group(usize),
+    /// A room's name, which opens a group to its speakers.
+    Room(usize),
     Settings,
     Media,
     Network,
@@ -206,6 +217,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         window.render_frame(cx);
         match state.click {
             Some(Click::Group(index)) => window.click(("group", index), cx),
+            Some(Click::Room(index)) => window.click(("room", index), cx),
             Some(Click::Settings) => window.click("settings", cx),
             Some(Click::Media) => window.click("media", cx),
             Some(Click::Network) => window.click("network", cx),
@@ -273,11 +285,16 @@ impl Render for Wallpaper {
 }
 
 fn sample_rooms() -> Vec<Room> {
-    let room = |members: &[(&str, &str, &str)], transport, now_playing, volume, muted| Room {
+    let room = |members: &[(&str, &str, &str)], transport, now_playing, volume: u8, muted| Room {
         id: SpeakerId(members[0].0.to_owned()),
         members: members
             .iter()
-            .map(|(id, name, model)| Member::new(*id, *name).with_model(*model))
+            .enumerate()
+            .map(|(index, (id, name, model))| {
+                Member::new(*id, *name)
+                    .with_model(*model)
+                    .with_volume(volume.saturating_sub(index as u8 * 17), index == 2)
+            })
             .collect(),
         transport,
         now_playing,

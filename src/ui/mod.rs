@@ -149,6 +149,10 @@ pub struct PopoverView {
     focus: FocusHandle,
     page: Page,
     sliders: HashMap<SpeakerId, VolumeSlider>,
+    /// A slider for each speaker's own volume, for speakers in a group.
+    speaker_sliders: HashMap<SpeakerId, VolumeSlider>,
+    /// Groups opened up to show the speakers in them.
+    members_open: HashSet<SpeakerId>,
     /// Idle rooms the user has opened up to their full controls.
     expanded: HashSet<SpeakerId>,
     /// The room whose group editor is open.
@@ -173,6 +177,13 @@ pub struct PopoverView {
     activated: bool,
     _subscriptions: Vec<Subscription>,
     _refresh: Task<()>,
+}
+
+/// What a volume slider sets: a whole room's volume, or one speaker's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliderKind {
+    Room,
+    Speaker,
 }
 
 struct VolumeSlider {
@@ -219,6 +230,8 @@ impl PopoverView {
             focus,
             page: Page::Rooms,
             sliders: HashMap::new(),
+            speaker_sliders: HashMap::new(),
+            members_open: HashSet::new(),
             expanded: HashSet::new(),
             editing: None,
             target: None,
@@ -277,10 +290,35 @@ impl PopoverView {
         cx.notify();
     }
 
+    /// Opens or closes a room in the list.
+    ///
+    /// A room on its own opens from one row to its full controls. A group
+    /// opens further, to the speakers in it; closing that returns an idle
+    /// group to a row, while a playing one keeps its controls.
     fn toggle_expanded(&mut self, room: &SpeakerId, cx: &mut Context<Self>) {
-        if self.expanded.remove(room) {
-            self.editing.take_if(|editing| editing == room);
+        let state = self
+            .household
+            .read(cx)
+            .rooms()
+            .iter()
+            .find(|candidate| &candidate.id == room)
+            .map(|room| (room.is_grouped(), room.transport.is_active()));
+        let Some((grouped, playing)) = state else {
+            return;
+        };
+
+        let open = if grouped {
+            &mut self.members_open
         } else {
+            &mut self.expanded
+        };
+        if open.remove(room) {
+            self.editing.take_if(|editing| editing == room);
+            if !playing {
+                self.expanded.remove(room);
+            }
+        } else {
+            open.insert(room.clone());
             self.expanded.insert(room.clone());
         }
         cx.notify();
@@ -298,25 +336,53 @@ impl PopoverView {
             || self.editing.as_ref() == Some(&room.id)
     }
 
-    /// Keeps one slider per room, positioned at the room's volume.
+    /// Keeps one slider per room at the room's volume, and one per speaker
+    /// in a group at that speaker's own.
     fn sync_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rooms: Vec<(SpeakerId, u8)> = self
-            .household
-            .read(cx)
+        let household = self.household.read(cx);
+        let rooms: Vec<(SpeakerId, u8)> = household
             .rooms()
             .iter()
             .map(|room| (room.id.clone(), room.volume))
             .collect();
+        let speakers: Vec<(SpeakerId, u8)> = household
+            .rooms()
+            .iter()
+            .filter(|room| room.is_grouped())
+            .flat_map(|room| &room.members)
+            .map(|member| (member.id.clone(), member.volume))
+            .collect();
         let exists = |id: &SpeakerId| rooms.iter().any(|(room, _)| room == id);
 
-        self.sliders.retain(|id, _| exists(id));
         // A room that was regrouped out of existence takes its state with it.
         self.expanded.retain(|id| exists(id));
+        self.members_open.retain(|id| exists(id));
         self.editing.take_if(|id| !exists(id));
 
-        for (id, volume) in rooms {
+        self.sync_slider_set(SliderKind::Room, rooms, window, cx);
+        self.sync_slider_set(SliderKind::Speaker, speakers, window, cx);
+    }
+
+    fn slider_set(&mut self, kind: SliderKind) -> &mut HashMap<SpeakerId, VolumeSlider> {
+        match kind {
+            SliderKind::Room => &mut self.sliders,
+            SliderKind::Speaker => &mut self.speaker_sliders,
+        }
+    }
+
+    fn sync_slider_set(
+        &mut self,
+        kind: SliderKind,
+        wanted: Vec<(SpeakerId, u8)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.slider_set(kind)
+            .retain(|id, _| wanted.iter().any(|(wanted, _)| wanted == id));
+
+        for (id, volume) in wanted {
             let volume = f32::from(volume);
-            match self.sliders.get(&id) {
+            match self.slider_set(kind).get(&id) {
                 Some(slider) => {
                     let settling = slider
                         .touched
@@ -334,17 +400,23 @@ impl PopoverView {
                             .step(1.0)
                             .default_value(volume)
                     });
-                    let room = id.clone();
+                    let target = id.clone();
                     let subscription =
                         cx.subscribe(&state, move |this, _, event: &SliderEvent, cx| {
                             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                            if let Some(slider) = this.sliders.get_mut(&room) {
+                            if let Some(slider) = this.slider_set(kind).get_mut(&target) {
                                 slider.touched = Some(Instant::now());
                             }
                             let volume = single(*value).round().clamp(0.0, 100.0) as u8;
-                            this.send(Command::SetVolume(room.clone(), volume), cx);
+                            let command = match kind {
+                                SliderKind::Room => Command::SetVolume(target.clone(), volume),
+                                SliderKind::Speaker => {
+                                    Command::SetSpeakerVolume(target.clone(), volume)
+                                }
+                            };
+                            this.send(command, cx);
                         });
-                    self.sliders.insert(
+                    self.slider_set(kind).insert(
                         id,
                         VolumeSlider {
                             state,
@@ -659,6 +731,7 @@ impl PopoverView {
     ) -> AnyElement {
         let playing = room.transport.is_active();
         let editing = self.editing.as_ref() == Some(&room.id);
+        let members_open = self.members_open.contains(&room.id);
         let id = room.id.clone();
         let hover = glass.control;
 
@@ -681,14 +754,18 @@ impl PopoverView {
                         v_flex()
                             .id(("room", index))
                             .role(Role::Button)
-                            .aria_label(format!("Hide controls for {}", room.display_name()))
+                            .aria_label(if room.is_grouped() && !members_open {
+                                format!("Show the speakers in {}", room.display_name())
+                            } else {
+                                format!("Show less of {}", room.display_name())
+                            })
                             .test_support()
                             .flex_1()
                             .min_w_0()
                             .gap(px(1.0))
-                            // A playing room always shows its controls, so
-                            // there is nothing for a click to collapse.
-                            .when(!playing, |titles| {
+                            // A playing room on its own always shows its
+                            // controls, so a click has nothing to change.
+                            .when(!playing || room.is_grouped(), |titles| {
                                 titles
                                     .cursor_pointer()
                                     .rounded(px(10.0))
@@ -758,10 +835,130 @@ impl PopoverView {
                     )
                     .child(self.render_group_button(index, room, glass, cx)),
             )
+            .when(members_open && room.is_grouped(), |card| {
+                card.child(self.render_group_members(room, glass, cx))
+            })
             .when(editing, |card| {
                 card.child(self.render_group_editor(index, room, speakers, glass, cx))
             })
             .into_any_element()
+    }
+
+    /// The speakers in a group, each with a volume of its own.
+    ///
+    /// The slider above sets the whole group's volume and moves these with
+    /// it; these set one speaker's without touching the others.
+    fn render_group_members(
+        &self,
+        room: &Room,
+        glass: &Glass,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let rows: Vec<AnyElement> = room
+            .members
+            .iter()
+            .map(|member| {
+                let id = member.id.clone();
+                let coordinator = member.id == room.id;
+
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(34.0))
+                    .child(speaker_icon(&member.model, 20.0).text_color(glass.text_dim))
+                    .child(
+                        div()
+                            .w(px(78.0))
+                            .flex_none()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(glass.text)
+                            .child(member.name.clone()),
+                    )
+                    .child(
+                        glass::icon_button(
+                            SharedString::from(format!("speaker-mute-{}", member.id)),
+                            if member.muted {
+                                AppIcon::VolumeMuted
+                            } else {
+                                AppIcon::Volume
+                            },
+                            if member.muted {
+                                format!("Unmute {}", member.name)
+                            } else {
+                                format!("Mute {}", member.name)
+                            },
+                            24.0,
+                            glass,
+                        )
+                        .when(member.muted, |button| button.text_color(glass.text_faint))
+                        .on_click(cx.listener({
+                            let id = id.clone();
+                            let muted = !member.muted;
+                            move |this, _, _, cx| {
+                                this.send(Command::SetSpeakerMuted(id.clone(), muted), cx);
+                            }
+                        })),
+                    )
+                    .when_some(self.speaker_sliders.get(&member.id), |row, slider| {
+                        row.child(
+                            Slider::new(&slider.state)
+                                .accessibility_label(format!("{} volume", member.name))
+                                .bg(if member.muted || room.muted {
+                                    glass.text_faint
+                                } else {
+                                    glass.accent
+                                })
+                                .text_color(rgb(0xFFFFFF))
+                                .flex_1(),
+                        )
+                    })
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .flex_none()
+                            .text_size(px(11.0))
+                            .text_right()
+                            .text_color(glass.text_dim)
+                            .child(member.volume.to_string()),
+                    )
+                    .child(
+                        // The room the group is built around cannot leave it;
+                        // the space is kept so the sliders line up.
+                        div().flex_none().size(px(24.0)).when(!coordinator, |slot| {
+                            slot.child(
+                                glass::icon_button(
+                                    SharedString::from(format!("speaker-leave-{}", member.id)),
+                                    AppIcon::Unlink,
+                                    format!("Remove {} from the group", member.name),
+                                    24.0,
+                                    glass,
+                                )
+                                .text_color(glass.text_dim)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.send(Command::Leave(id.clone()), cx);
+                                    },
+                                )),
+                            )
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        v_flex()
+            .pt_1()
+            .border_t_1()
+            .border_color(glass.divider)
+            .child(
+                div()
+                    .pt_1()
+                    .text_size(px(11.0))
+                    .text_color(glass.text_faint)
+                    .child(format!("{} speakers in this group", room.members.len())),
+            )
+            .children(rows)
     }
 
     fn render_group_button(
@@ -1877,6 +2074,105 @@ mod tests {
             assert!(window.try_find(("previous", 1usize)).is_some());
         })
         .expect("the window is open");
+    }
+
+    #[gpui_kit::test]
+    fn a_group_opens_to_its_speakers_and_controls_each(cx: &mut TestAppContext) {
+        let mut kitchen = room("RINCON_B", "Kitchen", Transport::Playing);
+        kitchen
+            .members
+            .push(Member::new("RINCON_C", "Office").with_volume(40, true));
+        let rooms = vec![kitchen, room("RINCON_A", "Bedroom", Transport::Stopped)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            // The speakers are tucked away until the group is opened.
+            assert!(window.try_find("speaker-mute-RINCON_C").is_none());
+            window.click(("room", 0usize), cx);
+
+            // Office is muted, so its button unmutes it.
+            window.click("speaker-mute-RINCON_C", cx);
+            window.click("speaker-mute-RINCON_B", cx);
+            // The room the group is built around cannot be removed from it.
+            assert!(window.try_find("speaker-leave-RINCON_B").is_none());
+            window.click("speaker-leave-RINCON_C", cx);
+        })
+        .expect("the window is open");
+
+        assert_eq!(
+            log.take(),
+            [
+                Command::SetSpeakerMuted(SpeakerId("RINCON_C".into()), false),
+                Command::SetSpeakerMuted(SpeakerId("RINCON_B".into()), true),
+                Command::Leave(SpeakerId("RINCON_C".into())),
+            ]
+        );
+        // Each speaker's own state changes at once; the group's does not.
+        cx.read(|cx| {
+            let room = &household.read(cx).rooms()[0];
+            assert!(!room.muted);
+            assert!(room.members[0].muted && !room.members[1].muted);
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            // Closing a playing group keeps its transport controls.
+            window.click(("room", 0usize), cx);
+            assert!(window.try_find("speaker-mute-RINCON_C").is_none());
+            assert!(window.try_find(("previous", 0usize)).is_some());
+            // A room on its own has no speakers to open up.
+            window.click(("room", 1usize), cx);
+            assert!(window.try_find("speaker-mute-RINCON_A").is_none());
+        })
+        .expect("the window is open");
+    }
+
+    #[gpui_kit::test]
+    fn the_group_slider_levels_its_speakers_and_theirs_average_back(cx: &mut TestAppContext) {
+        let mut kitchen = room("RINCON_B", "Kitchen", Transport::Playing);
+        kitchen.members[0].volume = 37;
+        kitchen
+            .members
+            .push(Member::new("RINCON_C", "Office").with_volume(43, false));
+        let (_, household, log) = open_settled(cx, Connection::Connected, vec![kitchen]);
+        let kitchen_id = SpeakerId("RINCON_B".into());
+        let office_id = SpeakerId("RINCON_C".into());
+        let volumes = |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                let room = &household.read(cx).rooms()[0];
+                (
+                    room.volume,
+                    room.members
+                        .iter()
+                        .map(|member| member.volume)
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+
+        // The group's volume brings both speakers to the same level.
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.send(Command::SetVolume(kitchen_id.clone(), 40), cx);
+            })
+        });
+        assert_eq!(volumes(cx), (40, vec![40, 40]));
+
+        // One speaker's volume moves only that speaker, and the group's
+        // volume follows as the average.
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.send(Command::SetSpeakerVolume(office_id.clone(), 21), cx);
+            })
+        });
+        assert_eq!(volumes(cx), (31, vec![40, 21]));
+        assert_eq!(
+            log.take(),
+            [
+                Command::SetVolume(kitchen_id, 40),
+                Command::SetSpeakerVolume(office_id, 21),
+            ]
+        );
     }
 
     #[gpui_kit::test]

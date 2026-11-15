@@ -27,6 +27,7 @@ no account or cloud API is involved.
 | Click outside the popover, or press <kbd>Esc</kbd> | Hide the popover |
 | Link button on a room | Choose which rooms play together with it |
 | An idle room's name | Open its full controls (skip, mute) |
+| A group's name | Show the speakers in it, each with its own volume |
 | Refresh button in the popover header | Search the network for speakers again |
 | Playlist button in the popover header | Media: favourites, playlists and line-in sources |
 | Wi-Fi button in the popover header | Network: every speaker and how it is connected |
@@ -37,6 +38,15 @@ playing is listed first as a full card with its artwork; idle rooms take a
 single row with a volume slider and a play button. The volume slider and mute
 button act on the whole group. Speakers bonded into a single room (a stereo pair, a
 soundbar with surrounds) appear as that one room.
+
+### Inside a group
+
+Click a group's name to open it up. Beneath the group's own volume slider it
+lists each speaker in the group with a slider and mute button of its own, so
+one room can be turned down without touching the others, and a button to take
+that speaker out of the group. The group's slider sets every speaker in it to
+the same level, which is the way to even them out; the speakers' own sliders
+are for setting them apart again. Click the name again to close it.
 
 ### Grouping rooms
 

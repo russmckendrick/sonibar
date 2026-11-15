@@ -24,7 +24,7 @@
   // that, one picked at random.
   (function () {
     var saved = {};
-    try { saved = JSON.parse(localStorage.getItem('sonibar') || '{}'); } catch (e) {}
+    try { saved = JSON.parse(localStorage.getItem('sonibar-choice') || '{}'); } catch (e) {}
     var known = function (list, slug) { return list.some(function (item) { return item.slug === slug; }); };
     var themes = window.SONIBAR.themes, backdrops = window.SONIBAR.backdrops;
     var root = document.documentElement;
@@ -105,7 +105,9 @@ h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.03; letter-spacing: -.035
 h1 em { font-style: normal; }
 .lede { font-size: 19px; color: rgb(255 255 255 / .82); max-width: 24em; text-wrap: pretty; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
-.btn.glass { color: var(--text); }
+/* On the wallpaper, not the glass: white whatever the theme. */
+.btn.ghost { color: #fff; background: rgb(255 255 255 / .14); border-color: rgb(255 255 255 / .32); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+.btn.ghost:hover { background: rgb(255 255 255 / .24); }
 
 /* ---- the popover, drawn to the app's own measurements ---- */
 .stage { width: 372px; max-width: 100%; justify-self: end; min-height: 640px; }
@@ -355,7 +357,7 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
       <p class="lede">Play, skip, volume and grouping for every room. macOS, Windows and Linux.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/russmckendrick/sonibar">Get it on GitHub</a>
-        <button class="btn glass" id="change-theme">Change theme</button>
+        <button class="btn ghost" id="change-theme">Change theme</button>
       </div>
     </div>
 
@@ -406,7 +408,7 @@ function choose(change) {
   document.querySelectorAll('[data-hint]').forEach(hint => hint.textContent = HINTS[backdrop] || '');
   // Only a choice the visitor made is remembered; otherwise each visit
   // gets a theme at random.
-  if (change) { try { localStorage.setItem('sonibar', JSON.stringify({ theme, backdrop })); } catch (e) {} }
+  if (change) { try { localStorage.setItem('sonibar-choice', JSON.stringify({ theme, backdrop })); } catch (e) {} }
 }
 
 document.querySelectorAll('[data-themes]').forEach(group => {

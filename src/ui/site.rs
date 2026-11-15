@@ -226,7 +226,10 @@ mod tests {
     fn colours_are_written_as_css() {
         let opaque: Hsla = gpui_kit::rgb(0x1C1C1E).into();
         assert_eq!(css(opaque), "#1c1c1e");
-        assert_eq!(css(gpui_kit::white().opacity(0.14)), "rgb(255 255 255 / 0.14)");
+        assert_eq!(
+            css(gpui_kit::white().opacity(0.14)),
+            "rgb(255 255 255 / 0.14)"
+        );
         assert_eq!(css(gpui_kit::black().opacity(0.5)), "rgb(0 0 0 / 0.5)");
     }
 

@@ -258,11 +258,39 @@ impl Household {
             Command::SetVolume(id, volume) => {
                 if let Some(room) = self.room_mut(id) {
                     room.volume = *volume;
+                    // The room's slider brings every speaker in it level.
+                    for member in &mut room.members {
+                        member.volume = *volume;
+                    }
                 }
             }
             Command::SetMuted(id, muted) => {
                 if let Some(room) = self.room_mut(id) {
                     room.muted = *muted;
+                    // Muting a group mutes every speaker in it.
+                    for member in &mut room.members {
+                        member.muted = *muted;
+                    }
+                }
+            }
+            Command::SetSpeakerVolume(id, volume) => {
+                if let Some(member) = self.member_mut(id) {
+                    member.volume = *volume;
+                }
+                // A group's volume is the average of its speakers'.
+                if let Some(room) = self.rooms.iter_mut().find(|room| room.contains(id)) {
+                    let total: u32 = room
+                        .members
+                        .iter()
+                        .map(|member| u32::from(member.volume))
+                        .sum();
+                    let count = room.members.len().max(1) as u32;
+                    room.volume = ((total + count / 2) / count) as u8;
+                }
+            }
+            Command::SetSpeakerMuted(id, muted) => {
+                if let Some(member) = self.member_mut(id) {
+                    member.muted = *muted;
                 }
             }
             // Regrouping changes which rooms exist, which only the speakers
@@ -365,6 +393,13 @@ impl Household {
             })
             .detach();
         }
+    }
+
+    fn member_mut(&mut self, id: &SpeakerId) -> Option<&mut Member> {
+        self.rooms
+            .iter_mut()
+            .flat_map(|room| room.members.iter_mut())
+            .find(|member| &member.id == id)
     }
 
     fn room_mut(&mut self, id: &SpeakerId) -> Option<&mut Room> {

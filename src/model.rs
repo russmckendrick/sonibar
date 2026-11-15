@@ -144,6 +144,9 @@ pub struct Member {
     /// The model name as the speaker reports it, such as "Sonos Era 100".
     /// Empty when it is not known.
     pub model: String,
+    /// The speaker's own volume, 0–100, as distinct from its group's.
+    pub volume: u8,
+    pub muted: bool,
 }
 
 impl Member {
@@ -152,11 +155,19 @@ impl Member {
             id: SpeakerId(id.into()),
             name: name.into(),
             model: String::new(),
+            volume: 0,
+            muted: false,
         }
     }
 
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = model.into();
+        self
+    }
+
+    pub fn with_volume(mut self, volume: u8, muted: bool) -> Self {
+        self.volume = volume;
+        self.muted = muted;
         self
     }
 }
