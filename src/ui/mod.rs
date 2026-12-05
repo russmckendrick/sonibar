@@ -237,6 +237,9 @@ pub struct PopoverView {
     editing: Option<SpeakerId>,
     /// The saved scene, by name, whose choice of what to play is open.
     scene_choosing: Option<String>,
+    /// The alarm being changed, as it will be saved; one with no ID is being
+    /// added.
+    alarm_draft: Option<crate::alarms::Alarm>,
     /// The global shortcut waiting for keys to be pressed for it.
     shortcut_choosing: Option<crate::hotkeys::Action>,
     /// The room the media page will play in, once one has been picked.
@@ -382,6 +385,7 @@ impl PopoverView {
             expanded: HashSet::new(),
             editing: None,
             scene_choosing: None,
+            alarm_draft: None,
             shortcut_choosing: None,
             target: None,
             inspecting: HashSet::new(),
@@ -417,7 +421,10 @@ impl PopoverView {
             // were left.
             Page::Media if self.page == Page::Browse => {}
             Page::Media => self.send(Command::LoadMedia, cx),
-            Page::Alarms => self.send(Command::LoadAlarms, cx),
+            Page::Alarms => {
+                self.alarm_draft = None;
+                self.send(Command::LoadAlarms, cx);
+            }
             // Coming back from a speaker's page, the map is as it was left.
             Page::Network if self.page == Page::Speaker => {}
             Page::Network => {
@@ -3123,6 +3130,90 @@ mod tests {
         );
         let enabled = cx.read(|cx| household.read(cx).alarms().map(|alarms| alarms[0].enabled));
         assert_eq!(enabled, Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn alarms_are_changed_added_and_removed(cx: &mut TestAppContext) {
+        use crate::alarms::Alarm;
+
+        let rooms = vec![
+            room("RINCON_A", "Bedroom", Transport::Stopped),
+            room("RINCON_B", "Kitchen", Transport::Stopped),
+        ];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let alarm = Alarm {
+            id: "3".to_owned(),
+            recurrence: "WEEKDAYS".to_owned(),
+            ..Alarm::new(id("RINCON_A"))
+        };
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.set_alarms(vec![alarm.clone()]);
+                cx.notify();
+            })
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("settings", cx);
+            window.click("alarms", cx);
+            // Nothing can be changed until an alarm is opened.
+            assert!(window.try_find("alarm-save").is_none());
+            window.click("alarm-open-3", cx);
+            window.click("alarm-hour-down", cx);
+            window.click("alarm-minute-up", cx);
+            window.click("alarm-volume-up", cx);
+            // Friday off, Saturday on.
+            window.click(("alarm-day", 5usize), cx);
+            window.click(("alarm-day", 6usize), cx);
+            window.click(("alarm-room", 1usize), cx);
+        })
+        .expect("the window is open");
+        // Nothing is sent until it is saved.
+        assert_eq!(log.take(), [Command::LoadAlarms]);
+
+        cx.update_window(window, |_, window, cx| {
+            window.click("alarm-save", cx);
+            assert!(window.try_find("alarm-save").is_none());
+        })
+        .expect("the window is open");
+        let changed = Alarm {
+            start_time: "06:05:00".to_owned(),
+            recurrence: "ON_12346".to_owned(),
+            volume: "25".to_owned(),
+            room: id("RINCON_B"),
+            ..alarm.clone()
+        };
+        assert_eq!(log.take(), [Command::SaveAlarm(Box::new(changed.clone()))]);
+        // It shows as changed before the speakers have confirmed it.
+        let listed = cx.read(|cx| household.read(cx).alarms().map(<[Alarm]>::to_vec));
+        assert_eq!(listed, Some(vec![changed.clone()]));
+
+        // A new one is the chime at seven in the first room, until changed;
+        // giving up on it sends nothing.
+        cx.update_window(window, |_, window, cx| {
+            window.click("alarm-add", cx);
+            window.click("alarm-remove", cx);
+            assert!(window.try_find("alarm-save").is_none());
+            window.click("alarm-add", cx);
+            window.click("alarm-hour-up", cx);
+            window.click("alarm-save", cx);
+        })
+        .expect("the window is open");
+        let added = Alarm {
+            start_time: "08:00:00".to_owned(),
+            ..Alarm::new(id("RINCON_A"))
+        };
+        assert_eq!(log.take(), [Command::SaveAlarm(Box::new(added))]);
+
+        cx.update_window(window, |_, window, cx| {
+            window.click("alarm-open-3", cx);
+            window.click("alarm-remove", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(log.take(), [Command::RemoveAlarm("3".to_owned())]);
+        let listed = cx.read(|cx| household.read(cx).alarms().map(<[Alarm]>::to_vec));
+        assert_eq!(listed, Some(Vec::new()));
     }
 
     #[gpui_kit::test]

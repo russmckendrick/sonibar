@@ -1,8 +1,10 @@
-//! The household's alarms: reading them, and switching one on or off.
+//! The household's alarms: reading them, changing them, and making and
+//! removing them.
 //!
 //! Sonos has no call to change one field of an alarm. `UpdateAlarm` takes
 //! the whole alarm, so everything a speaker said about it is kept and sent
-//! back as it was, with only the switch changed.
+//! back as it was, with only what was changed here different. What an alarm
+//! plays is one of the things kept: that is still chosen in the Sonos app.
 
 use crate::model::SpeakerId;
 use crate::xml;
@@ -58,9 +60,105 @@ pub fn alarms(response: &str) -> Vec<Alarm> {
     alarms
 }
 
+/// The days of the week as Sonos numbers them, from Sunday as 0.
+pub const DAYS: usize = 7;
+
 impl Alarm {
-    /// The arguments for `UpdateAlarm` that leave this alarm as it is, apart
-    /// from being switched on or off.
+    /// An alarm not yet saved: seven in the morning, every day, with the
+    /// Sonos chime. It has no ID until a speaker gives it one.
+    pub fn new(room: SpeakerId) -> Self {
+        Self {
+            id: String::new(),
+            start_time: "07:00:00".to_owned(),
+            duration: "01:00:00".to_owned(),
+            recurrence: "DAILY".to_owned(),
+            enabled: true,
+            room,
+            program_uri: "x-rincon-buzzer:0".to_owned(),
+            program_metadata: String::new(),
+            play_mode: "SHUFFLE".to_owned(),
+            volume: "20".to_owned(),
+            include_linked_zones: "0".to_owned(),
+        }
+    }
+
+    /// Whether this has yet to be saved to the household.
+    pub fn is_new(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    /// The arguments for `CreateAlarm`: everything but an ID, which the
+    /// speaker gives.
+    pub fn create_arguments(&self) -> String {
+        let all = self.update_arguments(self.enabled);
+        // The ID leads the list.
+        match all.find("</ID>") {
+            Some(end) => all[end + "</ID>".len()..].to_owned(),
+            None => all,
+        }
+    }
+
+    /// Moves the alarm earlier or later by a number of minutes, round the
+    /// clock. A time that cannot be read is left alone.
+    pub fn shift(&mut self, minutes: i32) {
+        let mut parts = self.start_time.split(':').map(str::parse::<i32>);
+        let (Some(Ok(hour)), Some(Ok(minute))) = (parts.next(), parts.next()) else {
+            return;
+        };
+        let moved = (hour * 60 + minute + minutes).rem_euclid(24 * 60);
+        self.start_time = format!("{:02}:{:02}:00", moved / 60, moved % 60);
+    }
+
+    /// Which days the alarm goes off, from Sunday. None for one that goes
+    /// off once.
+    pub fn day_set(&self) -> [bool; DAYS] {
+        let on = |days: &[usize]| std::array::from_fn(|day| days.contains(&day));
+        match self.recurrence.as_str() {
+            "DAILY" => [true; DAYS],
+            "WEEKDAYS" => on(&[1, 2, 3, 4, 5]),
+            "WEEKENDS" => on(&[0, 6]),
+            other => {
+                let named: Vec<usize> = other
+                    .strip_prefix("ON_")
+                    .unwrap_or("")
+                    .chars()
+                    .filter_map(|day| day.to_digit(10).map(|day| day as usize))
+                    .collect();
+                on(&named)
+            }
+        }
+    }
+
+    /// Sets which days the alarm goes off, written the way Sonos writes
+    /// them. With no day chosen it goes off once.
+    pub fn set_days(&mut self, days: [bool; DAYS]) {
+        let chosen: String = (0..DAYS)
+            .filter(|day| days[*day])
+            .map(|day| day.to_string())
+            .collect();
+        self.recurrence = match chosen.as_str() {
+            "" => "ONCE".to_owned(),
+            "0123456" => "DAILY".to_owned(),
+            "12345" => "WEEKDAYS".to_owned(),
+            "06" => "WEEKENDS".to_owned(),
+            days => format!("ON_{days}"),
+        };
+    }
+
+    /// How loud the alarm plays.
+    pub fn level(&self) -> u8 {
+        self.volume.parse().unwrap_or(20)
+    }
+
+    /// Turns the alarm up or down, within what a speaker accepts. It cannot
+    /// be turned all the way off: an alarm nobody hears is not one.
+    pub fn nudge_level(&mut self, by: i16) {
+        let level = (i16::from(self.level()) + by).clamp(5, 100);
+        self.volume = level.to_string();
+    }
+
+    /// The arguments for `UpdateAlarm` that send this alarm back as it is,
+    /// switched on or off as asked.
     pub fn update_arguments(&self, enabled: bool) -> String {
         let field = |name: &str, value: &str| format!("<{name}>{}</{name}>", xml::escape(value));
         [
@@ -156,6 +254,75 @@ mod tests {
         assert_eq!(alarms[1].days(), "Weekdays");
         assert_eq!(alarms[1].plays(), "Sonos chime");
         assert!(super::alarms("<s:Fault/>").is_empty());
+    }
+
+    #[test]
+    fn the_time_moves_round_the_clock() {
+        let mut alarm = Alarm::new(SpeakerId("RINCON_A".into()));
+        assert!(alarm.is_new());
+        alarm.shift(-60 * 8);
+        assert_eq!(alarm.time(), "23:00");
+        alarm.shift(65);
+        assert_eq!(alarm.start_time, "00:05:00");
+        alarm.shift(-5);
+        assert_eq!(alarm.time(), "00:00");
+
+        // One a speaker wrote oddly is left as it was.
+        alarm.start_time = "soon".to_owned();
+        alarm.shift(60);
+        assert_eq!(alarm.start_time, "soon");
+    }
+
+    #[test]
+    fn days_are_written_the_way_sonos_writes_them() {
+        let mut alarm = Alarm::new(SpeakerId("RINCON_A".into()));
+        assert_eq!(alarm.day_set(), [true; DAYS]);
+
+        let mut days = alarm.day_set();
+        days[0] = false;
+        days[6] = false;
+        alarm.set_days(days);
+        assert_eq!(alarm.recurrence, "WEEKDAYS");
+        assert_eq!(alarm.day_set(), days);
+
+        days[3] = false;
+        alarm.set_days(days);
+        assert_eq!(alarm.recurrence, "ON_1245");
+        assert_eq!(alarm.day_set(), days);
+        assert_eq!(alarm.days(), "Mon, Tue, Thu, Fri");
+
+        alarm.set_days([true, false, false, false, false, false, true]);
+        assert_eq!(alarm.recurrence, "WEEKENDS");
+        alarm.set_days([false; DAYS]);
+        assert_eq!(alarm.recurrence, "ONCE");
+        assert_eq!(alarm.day_set(), [false; DAYS]);
+        alarm.set_days([true; DAYS]);
+        assert_eq!(alarm.recurrence, "DAILY");
+    }
+
+    #[test]
+    fn the_volume_stays_within_reason() {
+        let mut alarm = Alarm::new(SpeakerId("RINCON_A".into()));
+        assert_eq!(alarm.level(), 20);
+        alarm.nudge_level(-50);
+        assert_eq!(alarm.volume, "5");
+        alarm.nudge_level(500);
+        assert_eq!(alarm.volume, "100");
+    }
+
+    #[test]
+    fn a_new_alarm_is_created_without_an_id() {
+        let alarm = Alarm::new(SpeakerId("RINCON_A".into()));
+        assert_eq!(
+            alarm.create_arguments(),
+            concat!(
+                "<StartLocalTime>07:00:00</StartLocalTime><Duration>01:00:00</Duration>",
+                "<Recurrence>DAILY</Recurrence><Enabled>1</Enabled><RoomUUID>RINCON_A</RoomUUID>",
+                "<ProgramURI>x-rincon-buzzer:0</ProgramURI><ProgramMetaData></ProgramMetaData>",
+                "<PlayMode>SHUFFLE</PlayMode><Volume>20</Volume>",
+                "<IncludeLinkedZones>0</IncludeLinkedZones>",
+            )
+        );
     }
 
     #[test]

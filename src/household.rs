@@ -523,6 +523,20 @@ impl Household {
                     saved.enabled = *enabled;
                 }
             }
+            Command::SaveAlarm(alarm) => {
+                // A new one is not listed until a speaker has given it an ID.
+                if let Some(alarms) = &mut self.alarms
+                    && let Some(saved) = alarms.iter_mut().find(|saved| saved.id == alarm.id)
+                {
+                    *saved = (**alarm).clone();
+                    alarms.sort_by(|a, b| (&a.start_time, &a.id).cmp(&(&b.start_time, &b.id)));
+                }
+            }
+            Command::RemoveAlarm(id) => {
+                if let Some(alarms) = &mut self.alarms {
+                    alarms.retain(|saved| &saved.id != id);
+                }
+            }
             Command::Refresh
             | Command::Next(_)
             | Command::Previous(_)

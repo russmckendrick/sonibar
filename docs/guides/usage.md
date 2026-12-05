@@ -183,8 +183,15 @@ relays through which, because speakers do not say.
 ## Alarms
 
 Settings opens with **Alarms**: the alarms your system has, each with its
-time, days, room and a switch. Alarms are added, and their times changed, in
-the Sonos app; here they can be switched on and off.
+time, days, room and a switch to turn it on or off.
+
+Click an alarm to change it: step the hour, the minute and the volume, pick
+the days it goes off on and the room it plays in, then **Save**. **Remove**
+deletes it from your system. **Add an alarm** starts a new one for seven in
+the morning, every day, in the first room.
+
+What an alarm plays is still chosen in the Sonos app. An alarm added here
+plays the Sonos chime, and one changed here keeps what it played.
 
 ## Settings
 

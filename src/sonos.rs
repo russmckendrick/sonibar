@@ -104,6 +104,10 @@ pub enum Command {
     LoadAlarms,
     /// Boxed: an alarm is several times the size of any other command.
     SetAlarmEnabled(Box<Alarm>, bool),
+    /// Saves an alarm as it is given: a new one if it has no ID yet.
+    SaveAlarm(Box<Alarm>),
+    /// Removes the alarm with this ID from the household.
+    RemoveAlarm(String),
 }
 
 impl Command {
@@ -407,7 +411,10 @@ impl Session {
                 id: id.clone(),
                 items,
             }),
-            Command::LoadAlarms | Command::SetAlarmEnabled(..) => self.alarms().map(Update::Alarms),
+            Command::LoadAlarms
+            | Command::SetAlarmEnabled(..)
+            | Command::SaveAlarm(_)
+            | Command::RemoveAlarm(_) => self.alarms().map(Update::Alarms),
             _ => return None,
         };
         Some(answer.unwrap_or_else(|error| {
@@ -544,6 +551,23 @@ impl Session {
                     &self.any_ip()?,
                     Service::AlarmClock,
                     "UpdateAlarm",
+                    &arguments,
+                )?;
+            }
+            Command::SaveAlarm(alarm) => {
+                let (action, arguments) = if alarm.is_new() {
+                    ("CreateAlarm", alarm.create_arguments())
+                } else {
+                    ("UpdateAlarm", alarm.update_arguments(alarm.enabled))
+                };
+                http::call(&self.any_ip()?, Service::AlarmClock, action, &arguments)?;
+            }
+            Command::RemoveAlarm(id) => {
+                let arguments = format!("<ID>{}</ID>", xml::escape(id));
+                http::call(
+                    &self.any_ip()?,
+                    Service::AlarmClock,
+                    "DestroyAlarm",
                     &arguments,
                 )?;
             }
@@ -1180,6 +1204,8 @@ fn describe_failure(command: &Command) -> String {
         Command::Browse(_) => "read the music library",
         Command::LoadAlarms => "read the alarms",
         Command::SetAlarmEnabled(..) => "change that alarm",
+        Command::SaveAlarm(_) => "save that alarm",
+        Command::RemoveAlarm(_) => "remove that alarm",
     };
     format!("Couldn't {action}. The speaker may be offline or have nothing queued.")
 }

@@ -44,7 +44,8 @@ to sign in to, and nothing leaves your home.
 - **Sound.** Bass, treble and loudness for every speaker; night sound, speech
   enhancement and sub level for home theatre; a sleep timer; and a volume
   limit per speaker.
-- **Alarms.** Switch your Sonos alarms on and off.
+- **Alarms.** Switch your Sonos alarms on and off, change when and where they
+  go off, and add or remove them.
 - **A map of your system.** See every speaker, how it is connected, what is
   bonded to what, and what is playing where. Click any speaker for its details.
 - **Twelve themes.** A neutral one that follows your system's light or dark

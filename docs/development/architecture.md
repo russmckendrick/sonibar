@@ -74,7 +74,7 @@ the group to the same level; the per-speaker sliders set them apart again.
 | `media.rs` | Favourites, playlists, radio stations, the music library and line-in sources, read from a speaker's listing. |
 | `queue.rs` | A room's queue, read from the same kind of listing. |
 | `sound.rs` | A speaker's tone and home theatre settings, crossfade and sleep timer. |
-| `alarms.rs` | The household's alarms: reading them and switching one on or off. |
+| `alarms.rs` | The household's alarms: reading, changing, adding and removing them. |
 | `recents.rs` | What was played from Sonibar lately, and the file it is kept in. |
 | `update.rs` | Asking GitHub for the latest release, when the user asks. |
 | `network.rs` | Each speaker's network details, read from the household topology. |

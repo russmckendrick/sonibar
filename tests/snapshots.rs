@@ -82,6 +82,7 @@ fn main() {
             (theme, page("queue-save", Click::QueueSave)),
             (theme, page("sound", Click::Sound)),
             (theme, page("alarms", Click::Alarms)),
+            (theme, page("alarm-editing", Click::AlarmEditing)),
             (theme, page("library", Click::Library)),
         ]);
     }
@@ -139,6 +140,8 @@ enum Click {
     /// The sound settings of the soundbar's group.
     Sound,
     Alarms,
+    /// The alarms page with the first alarm opened up.
+    AlarmEditing,
     /// The albums of the music library.
     Library,
 }
@@ -332,6 +335,12 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             Some(Click::Alarms) => {
                 window.click("settings", cx);
                 window.click("alarms", cx);
+            }
+            Some(Click::AlarmEditing) => {
+                window.click("settings", cx);
+                window.click("alarms", cx);
+                let first = sample_alarms().remove(0).id;
+                window.click(format!("alarm-open-{first}"), cx);
             }
             Some(Click::Library) => {
                 window.click("media", cx);
