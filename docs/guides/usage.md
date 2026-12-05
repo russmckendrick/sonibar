@@ -207,6 +207,11 @@ move the app later, opening it once puts things right.
 track. Off unless you switch it on. What was already playing when Sonibar
 started is not announced, and nor are line-in or television.
 
+**Track in the menu bar.** On macOS, shows the title of what is playing beside
+the menu bar icon. Off unless you switch it on. Windows and Linux trays have
+no room for words, so the setting is not offered there; the icon's tooltip
+says what is playing on every system.
+
 ### Shortcuts
 
 **Global shortcuts** work whatever application is in front. Off unless you

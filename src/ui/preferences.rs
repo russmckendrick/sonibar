@@ -193,7 +193,33 @@ impl PopoverView {
                         }
                     })),
                 ),
-            );
+            )
+            // Only where the tray has room for words beside the icon.
+            .when(crate::tray::Tray::SHOWS_TITLE, |card| {
+                card.child(
+                    glass::setting_row(
+                        glass,
+                        "Track in the menu bar",
+                        "Show what is playing beside the icon.",
+                    )
+                    .child(
+                        glass::toggle(
+                            "menu-bar-title",
+                            "Track in the menu bar",
+                            settings.menu_bar_title,
+                            glass,
+                        )
+                        .on_click(cx.listener({
+                            let enabled = !settings.menu_bar_title;
+                            move |_, _, _, cx| {
+                                Appearance::update(cx, |settings| {
+                                    settings.menu_bar_title = enabled;
+                                });
+                            }
+                        })),
+                    ),
+                )
+            });
 
         // Which room the shortcuts work on.
         let rooms = self.household.read(cx).speakers();

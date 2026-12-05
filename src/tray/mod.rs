@@ -66,4 +66,13 @@ impl Tray {
     pub fn set_status(&mut self, playing: bool, tooltip: &str) {
         self.inner.set_status(playing, tooltip);
     }
+
+    /// Puts words beside the icon, or with `None` takes them away. Only the
+    /// macOS menu bar has room for them; elsewhere this does nothing.
+    pub fn set_title(&mut self, title: Option<&str>) {
+        self.inner.set_title(title);
+    }
+
+    /// Whether [`Tray::set_title`] shows anything on this system.
+    pub const SHOWS_TITLE: bool = cfg!(target_os = "macos");
 }

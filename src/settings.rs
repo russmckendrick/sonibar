@@ -24,6 +24,9 @@ pub struct Settings {
     pub start_at_login: bool,
     /// Whether to say so when a room moves on to another track.
     pub notifications: bool,
+    /// Whether the playing track's title is shown beside the menu bar icon,
+    /// where the system has room for words there.
+    pub menu_bar_title: bool,
     /// The speaker whose room keyboard shortcuts and the tray icon act on.
     /// Without one, they act on whichever room is listed first.
     #[serde(skip_serializing_if = "Option::is_none")]

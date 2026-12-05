@@ -29,6 +29,8 @@ pub struct Shell {
     closed_at: Option<Instant>,
     /// What the tray icon was last told to show.
     status: TrayStatus,
+    /// The words beside the tray icon, if any.
+    title: Option<String>,
     tracks: TrackWatcher,
     /// The system's global shortcuts, where it has them, and the settings
     /// they were last registered from.
@@ -58,14 +60,18 @@ impl Shell {
                 shell.household_changed(cx)
             })
             .detach();
-            cx.observe_global::<Appearance>(|shell, cx| shell.register_hotkeys(cx))
-                .detach();
+            cx.observe_global::<Appearance>(|shell, cx| {
+                shell.register_hotkeys(cx);
+                shell.show_title(cx);
+            })
+            .detach();
             let mut shell = Self {
                 tray,
                 household,
                 popover: None,
                 closed_at: None,
                 status: TrayStatus::default(),
+                title: None,
                 tracks: TrackWatcher::default(),
                 hotkeys,
                 // Disabled, so the first registration happens only if the
@@ -127,8 +133,23 @@ impl Shell {
             self.tray.set_status(status.playing, &status.tooltip);
             self.status = status;
         }
+        self.show_title(cx);
         if Appearance::settings(cx).notifications {
             changes.into_iter().for_each(announce::notify);
+        }
+    }
+
+    /// Puts the playing track beside the tray icon, if the user wants it
+    /// there, and takes it away when they do not or nothing is playing.
+    fn show_title(&mut self, cx: &mut Context<Self>) {
+        let wanted = if Appearance::settings(cx).menu_bar_title {
+            self.status.title.clone()
+        } else {
+            None
+        };
+        if wanted != self.title {
+            self.tray.set_title(wanted.as_deref());
+            self.title = wanted;
         }
     }
 

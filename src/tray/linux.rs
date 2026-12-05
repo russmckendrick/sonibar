@@ -30,6 +30,10 @@ impl PlatformTray {
         Ok(Self { handle })
     }
 
+    /// A StatusNotifierItem has a title, but trays show it as a tooltip or
+    /// not at all, so there is nowhere to put the track.
+    pub fn set_title(&mut self, _title: Option<&str>) {}
+
     pub fn set_status(&mut self, playing: bool, tooltip: &str) {
         let tooltip = tooltip.to_owned();
         // `None` only once the service has shut down, when there is no icon

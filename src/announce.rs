@@ -11,7 +11,13 @@ use crate::model::{Room, Source, SpeakerId};
 pub struct TrayStatus {
     pub playing: bool,
     pub tooltip: String,
+    /// The track that is playing, cut short enough to sit beside the icon
+    /// where the system has room for words there.
+    pub title: Option<String>,
 }
+
+/// The longest title shown beside the icon.
+const LONGEST_TITLE: usize = 32;
 
 impl TrayStatus {
     /// Rooms are listed with whatever is playing first, so the first is the
@@ -25,6 +31,7 @@ impl TrayStatus {
             return Self {
                 playing: false,
                 tooltip: "Sonibar".to_owned(),
+                title: None,
             };
         };
 
@@ -41,9 +48,18 @@ impl TrayStatus {
             1 => tooltip.push_str(" (and 1 other room)"),
             others => tooltip.push_str(&format!(" (and {others} other rooms)")),
         }
+        let title = first.now_playing.as_ref().map(|now| {
+            if now.title.chars().count() <= LONGEST_TITLE {
+                now.title.clone()
+            } else {
+                let kept: String = now.title.chars().take(LONGEST_TITLE - 1).collect();
+                format!("{}…", kept.trim_end())
+            }
+        });
         Self {
             playing: true,
             tooltip,
+            title,
         }
     }
 }
@@ -164,7 +180,8 @@ mod tests {
             TrayStatus::of(&[room("A", "Kitchen", Transport::Paused, Some("Song"))]),
             TrayStatus {
                 playing: false,
-                tooltip: "Sonibar".into()
+                tooltip: "Sonibar".into(),
+                title: None,
             }
         );
 
@@ -177,10 +194,17 @@ mod tests {
             TrayStatus::of(&rooms),
             TrayStatus {
                 playing: true,
-                tooltip: "Song · Artist — Kitchen (and 1 other room)".into()
+                tooltip: "Song · Artist — Kitchen (and 1 other room)".into(),
+                title: Some("Song".into()),
             }
         );
         assert_eq!(TrayStatus::of(&rooms[1..]).tooltip, "Playing in Office");
+        // With nothing to name, nothing is put beside the icon.
+        assert_eq!(TrayStatus::of(&rooms[1..]).title, None);
+        // A long title is cut to fit there.
+        let long = "A Song Whose Title Goes On For Rather Longer Than Most";
+        let title = TrayStatus::of(&[room("A", "Kitchen", Transport::Playing, Some(long))]).title;
+        assert_eq!(title.as_deref(), Some("A Song Whose Title Goes On For…"));
     }
 
     #[test]

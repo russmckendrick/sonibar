@@ -86,6 +86,13 @@ impl PlatformTray {
         })
     }
 
+    pub fn set_title(&mut self, title: Option<&str>) {
+        // The notification area on Windows has no room for words.
+        if cfg!(target_os = "macos") {
+            self.tray.set_title(title);
+        }
+    }
+
     pub fn set_status(&mut self, playing: bool, tooltip: &str) {
         if let Err(error) = self.tray.set_tooltip(Some(tooltip)) {
             tracing::debug!("could not set the tray tooltip: {error}");
