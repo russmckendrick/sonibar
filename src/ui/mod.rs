@@ -221,6 +221,12 @@ pub struct PopoverView {
     browse_path: Vec<(String, String)>,
     /// What has been typed to narrow down the media lists.
     filter: Entity<InputState>,
+    /// The name for the playlist a queue is being saved as.
+    playlist_name: Entity<InputState>,
+    /// Whether that name is being asked for.
+    queue_saving: bool,
+    /// The name the open queue was last saved under.
+    queue_saved: Option<String>,
     /// Whether a newer version has been looked for, and what was found.
     update_check: UpdateCheck,
     /// Groups opened up to show the speakers in them.
@@ -288,6 +294,8 @@ impl PopoverView {
         focus.focus(window, cx);
 
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let playlist_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name for the playlist"));
         let subscriptions = vec![
             cx.observe_in(&household, window, |this, _, window, cx| {
                 this.sync_sliders(window, cx);
@@ -297,6 +305,11 @@ impl PopoverView {
             cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
+                }
+            }),
+            cx.subscribe(&playlist_name, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_queue(cx);
                 }
             }),
             cx.observe_global::<Appearance>(|_, cx| cx.notify()),
@@ -361,6 +374,9 @@ impl PopoverView {
             sound: None,
             browse_path: Vec::new(),
             filter,
+            playlist_name,
+            queue_saving: false,
+            queue_saved: None,
             update_check: UpdateCheck::NotAsked,
             members_open: HashSet::new(),
             expanded: HashSet::new(),
@@ -2909,6 +2925,18 @@ mod tests {
         .expect("the window is open");
         assert_eq!(titles(cx), ["One", "Three"]);
 
+        // The queue can be kept as a playlist, named after the room unless
+        // something else is typed.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("queue-save-confirm").is_none());
+            window.click("queue-save", cx);
+            window.click("queue-save-confirm", cx);
+            // Saved, the name is no longer asked for.
+            assert!(window.try_find("queue-save-confirm").is_none());
+        })
+        .expect("the window is open");
+
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("queue-page").is_some());
@@ -2927,6 +2955,10 @@ mod tests {
                     to: 2,
                 },
                 Command::RemoveQueueTrack(id("RINCON_A"), 1),
+                Command::SaveQueue {
+                    room: id("RINCON_A"),
+                    title: "Kitchen queue".into(),
+                },
                 Command::ClearQueue(id("RINCON_A")),
             ]
         );

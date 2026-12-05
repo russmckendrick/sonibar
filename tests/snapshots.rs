@@ -79,6 +79,7 @@ fn main() {
             (theme, page("speaker", Click::MapNode("E-part"))),
             (theme, page("room", Click::MapNode("C"))),
             (theme, page("queue", Click::Queue)),
+            (theme, page("queue-save", Click::QueueSave)),
             (theme, page("sound", Click::Sound)),
             (theme, page("alarms", Click::Alarms)),
             (theme, page("library", Click::Library)),
@@ -133,6 +134,8 @@ enum Click {
     MapNode(&'static str),
     /// The queue of the room that is playing a track.
     Queue,
+    /// That queue, being saved as a playlist.
+    QueueSave,
     /// The sound settings of the soundbar's group.
     Sound,
     Alarms,
@@ -318,6 +321,10 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             }
             // Rooms are listed with whatever is playing first.
             Some(Click::Queue) => window.click(("queue", 2usize), cx),
+            Some(Click::QueueSave) => {
+                window.click(("queue", 2usize), cx);
+                window.click("queue-save", cx);
+            }
             Some(Click::Sound) => {
                 window.click(("sound", 1usize), cx);
                 window.click(("sound-speaker", 2usize), cx);

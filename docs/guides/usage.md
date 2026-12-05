@@ -98,6 +98,11 @@ track to play it. Each track has arrows to move it up or down and a cross to
 remove it, and the bin at the top empties the queue. The track that is playing
 is marked.
 
+The playlist button at the top keeps the queue as a Sonos playlist. It is
+named after the room unless you type something else; press Enter or **Save**.
+The playlist then appears under Media, and in the Sonos app. Saving always
+makes a new playlist, and never writes over one.
+
 Queues longer than 500 tracks are shown cut short.
 
 ## Sound

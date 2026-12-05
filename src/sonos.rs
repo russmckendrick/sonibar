@@ -85,6 +85,11 @@ pub enum Command {
         to: u32,
     },
     ClearQueue(SpeakerId),
+    /// Keeps what a room has queued as a Sonos playlist of this name.
+    SaveQueue {
+        room: SpeakerId,
+        title: String,
+    },
     /// Reads one speaker's sound settings.
     LoadSound(SpeakerId),
     SetSound(SpeakerId, SoundChange),
@@ -492,6 +497,10 @@ impl Session {
             }
             Command::ClearQueue(room) => {
                 self.coordinator(room)?.remove_all_tracks_from_queue()?;
+            }
+            Command::SaveQueue { room, title } => {
+                // No object ID: a new playlist, never one written over.
+                self.coordinator(room)?.save_queue(title, "")?;
             }
             Command::SetSound(speaker, change) => {
                 let device = self.speaker(speaker)?;
@@ -1163,6 +1172,7 @@ fn describe_failure(command: &Command) -> String {
         Command::RemoveQueueTrack(..) | Command::MoveQueueTrack { .. } | Command::ClearQueue(_) => {
             "change the queue"
         }
+        Command::SaveQueue { .. } => "save the queue as a playlist",
         Command::LoadSound(_) => "read the sound settings",
         Command::SetSound(..) | Command::SetCrossfade(..) => "change the sound",
         Command::SetSleepTimer(..) => "set the sleep timer",

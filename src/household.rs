@@ -529,6 +529,7 @@ impl Household {
             | Command::LoadMedia
             | Command::LoadNetwork
             | Command::LoadQueue(_)
+            | Command::SaveQueue { .. }
             | Command::PlayQueueTrack(..)
             | Command::LoadSound(_)
             | Command::PlayTv(_)

@@ -1,5 +1,6 @@
 //! The queue page: what one room has lined up, and changing it.
 
+use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,8 +16,12 @@ use crate::model::{Source, SpeakerId};
 use crate::queue::{self, QueueTrack};
 use crate::sonos::Command;
 
+/// The longest name a playlist is saved under.
+const LONGEST_NAME: usize = 60;
+
 impl PopoverView {
-    /// The header's button for emptying the queue, while there is one.
+    /// The header's buttons for keeping the queue as a playlist and for
+    /// emptying it, while there is one.
     pub(super) fn render_queue_actions(
         &self,
         glass: &Glass,
@@ -25,19 +30,116 @@ impl PopoverView {
         let room = self.queue_room.clone()?;
         let household = self.household.read(cx);
         household.queue(&room).filter(|tracks| !tracks.is_empty())?;
+        let suggested = household
+            .rooms()
+            .iter()
+            .find(|candidate| candidate.id == room)
+            .map_or_else(
+                || "Queue".to_owned(),
+                |room| format!("{} queue", room.display_name()),
+            );
 
+        let (id, label) = ("queue-save", "Save as a Sonos playlist");
+        let save = if self.queue_saving {
+            glass::filled_icon_button(id, AppIcon::Media, label, 30.0, glass)
+        } else {
+            glass::icon_button(id, AppIcon::Media, label, 30.0, glass)
+        };
         Some(
-            glass::icon_button(
-                "queue-clear",
-                AppIcon::Trash,
-                "Clear the queue",
-                30.0,
-                glass,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.send(Command::ClearQueue(room.clone()), cx);
-            }))
-            .into_any_element(),
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(save.on_click(cx.listener(move |this, _, window, cx| {
+                    this.queue_saving = !this.queue_saving;
+                    if this.queue_saving {
+                        // Named after the room until something else is typed.
+                        let suggested = suggested.clone();
+                        this.playlist_name.update(cx, |name, cx| {
+                            name.set_value(suggested, window, cx);
+                            name.focus(window, cx);
+                        });
+                    }
+                    cx.notify();
+                })))
+                .child(
+                    glass::icon_button(
+                        "queue-clear",
+                        AppIcon::Trash,
+                        "Clear the queue",
+                        30.0,
+                        glass,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.send(Command::ClearQueue(room.clone()), cx);
+                    })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Saves the open queue under the name that has been typed.
+    pub(super) fn save_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(room) = self.queue_room.clone() else {
+            return;
+        };
+        let typed = self.playlist_name.read(cx).value().to_string();
+        let title: String = typed.trim().chars().take(LONGEST_NAME).collect();
+        // Without a name there is nothing to find it by afterwards.
+        if title.is_empty() || !self.queue_saving {
+            return;
+        }
+        self.send(
+            Command::SaveQueue {
+                room,
+                title: title.clone(),
+            },
+            cx,
+        );
+        self.queue_saving = false;
+        self.queue_saved = Some(title);
+        cx.notify();
+    }
+
+    /// The line a playlist's name is typed on, or word of the last one saved.
+    fn render_queue_saving(&self, glass: &Glass, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.queue_saving {
+            let saved = self.queue_saved.as_ref()?;
+            return Some(
+                div()
+                    .px_1()
+                    .text_size(px(11.0))
+                    .text_color(glass.text_dim)
+                    .child(format!(
+                        "Saved as the Sonos playlist {saved}. Find it under Media."
+                    ))
+                    .into_any_element(),
+            );
+        }
+        Some(
+            h_flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(34.0))
+                        .flex()
+                        .items_center()
+                        .px_3()
+                        .rounded(px(11.0))
+                        .border_1()
+                        .border_color(glass.panel_edge)
+                        .bg(glass.control)
+                        .text_color(glass.text)
+                        .child(Input::new(&self.playlist_name).appearance(false)),
+                )
+                .child(
+                    glass::chip("queue-save-confirm", "Save", glass)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_queue(cx))),
+                )
+                .into_any_element(),
         )
     }
 
@@ -90,6 +192,7 @@ impl PopoverView {
                 .into_any_element();
         }
 
+        let saving = self.render_queue_saving(glass, cx);
         let count = tracks.len() as u32;
         let rows: Vec<AnyElement> = tracks
             .iter()
@@ -99,17 +202,18 @@ impl PopoverView {
             })
             .collect();
 
-        page.child(
-            glass::panel(glass)
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .children(rows),
-        )
-        .when(count >= queue::LIMIT, |page| {
-            page.child(note(glass, "This queue is longer than is shown here."))
-        })
-        .into_any_element()
+        page.children(saving)
+            .child(
+                glass::panel(glass)
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .children(rows),
+            )
+            .when(count >= queue::LIMIT, |page| {
+                page.child(note(glass, "This queue is longer than is shown here."))
+            })
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -209,6 +209,8 @@ impl PopoverView {
         cx: &mut Context<Self>,
     ) {
         self.queue_room = Some(room.clone());
+        self.queue_saving = false;
+        self.queue_saved = None;
         self.send(Command::LoadQueue(room.clone()), cx);
         self.show(Page::Queue, window, cx);
     }
