@@ -70,7 +70,8 @@ pub enum Command {
     PauseAll,
     /// Brings every other room into this room's group.
     GroupAll(SpeakerId),
-    /// Regroups rooms and sets their volumes as a saved scene has them.
+    /// Regroups rooms and sets their volumes as a saved scene has them, then
+    /// starts what it is set to play, if anything.
     ApplyScene(Scene),
     /// Reads what a room has queued.
     LoadQueue(SpeakerId),
@@ -635,7 +636,8 @@ impl Session {
         Ok(())
     }
 
-    /// Puts rooms together, and at the volumes, a saved scene has them.
+    /// Puts rooms together, and at the volumes, a saved scene has them, then
+    /// starts what the scene is set to play.
     ///
     /// The scene's first room is the one the group is built around. Rooms
     /// playing with it that the scene does not name are sent off on their
@@ -684,6 +686,12 @@ impl Session {
             if let Err(error) = result {
                 failure.get_or_insert(error);
             }
+        }
+        // The volumes are set first, so nothing starts at the wrong one.
+        if let Some(item) = &scene.plays
+            && let Err(error) = self.play(&lead, item)
+        {
+            failure.get_or_insert(error);
         }
         failure.map_or(Ok(()), Err)
     }

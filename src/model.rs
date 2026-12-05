@@ -5,6 +5,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::media::MediaItem;
+
 /// A Sonos speaker's unique ID (its `RINCON_…` identifier).
 ///
 /// Rooms are identified by the ID of the speaker coordinating them. Sonos
@@ -245,12 +247,17 @@ pub fn clock(seconds: u32) -> String {
     }
 }
 
-/// A saved grouping: which rooms play together, and how loud each is.
+/// A saved grouping: which rooms play together, how loud each is, and
+/// optionally what to start playing in them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
     /// The room the group is built around comes first.
     pub rooms: Vec<SceneRoom>,
+    /// What the scene starts playing. Without it the rooms carry on with
+    /// whatever the first of them had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plays: Option<MediaItem>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +290,7 @@ impl Scene {
                     },
                 })
                 .collect(),
+            plays: None,
         }
     }
 }

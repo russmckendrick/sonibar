@@ -4,7 +4,7 @@ Changes that should be included in the next release go here. Keep this file curr
 
 ## Added
 
-No additions recorded yet.
+- A scene can start something playing. In Settings, the note beside a saved scene chooses from recently played items, favourites, playlists and radio stations; the scene's button below the room list then groups the rooms, sets their volumes and starts it.
 
 ## Changed
 

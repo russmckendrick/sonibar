@@ -217,6 +217,8 @@ pub struct PopoverView {
     expanded: HashSet<SpeakerId>,
     /// The room whose group editor is open.
     editing: Option<SpeakerId>,
+    /// The saved scene, by name, whose choice of what to play is open.
+    scene_choosing: Option<String>,
     /// The room the media page will play in, once one has been picked.
     target: Option<SpeakerId>,
     /// Speakers whose details are open on the network page.
@@ -342,6 +344,7 @@ impl PopoverView {
             members_open: HashSet::new(),
             expanded: HashSet::new(),
             editing: None,
+            scene_choosing: None,
             target: None,
             inspecting: HashSet::new(),
             network_view: NetworkView::Map,
@@ -1441,7 +1444,11 @@ impl PopoverView {
             })
             .when(room.is_grouped(), |editor| {
                 let scene = Scene::of(room);
-                let saved = Appearance::settings(cx).scenes.contains(&scene);
+                // What a scene plays is set afterwards, in Settings.
+                let saved = Appearance::settings(cx)
+                    .scenes
+                    .iter()
+                    .any(|saved| saved.name == scene.name && saved.rooms == scene.rooms);
                 editor.child(
                     h_flex().px_2().pt_1().child(
                         glass::pill_button(
@@ -2680,6 +2687,75 @@ mod tests {
         })
         .expect("the window is open");
         assert_eq!(settings(cx).scenes, []);
+    }
+
+    #[gpui_kit::test]
+    fn a_scene_can_be_set_to_start_something_playing(cx: &mut TestAppContext) {
+        let mut kitchen = room("RINCON_A", "Kitchen", Transport::Stopped);
+        kitchen
+            .members
+            .push(Member::new("RINCON_B", "Office").with_volume(12, false));
+        let rooms = vec![kitchen, room("RINCON_C", "Bedroom", Transport::Stopped)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let library = Library {
+            favourites: vec![favourite("Radio", false), favourite("Album", true)],
+            ..Library::default()
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("group", 0usize), cx);
+            window.click(("save-scene", 0usize), cx);
+            window.click("settings", cx);
+            // Nothing is offered until the choice is opened.
+            assert!(window.try_find(("scene-plays-nothing", 0usize)).is_none());
+            window.click(("scene-plays", 0usize), cx);
+        })
+        .expect("the window is open");
+        // Opening the choice asks the speakers what the household has saved.
+        assert_eq!(log.take(), [Command::LoadMedia]);
+        assert_eq!(settings(cx).scenes[0].plays, None);
+
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.set_library(library.clone());
+                cx.notify();
+            })
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("scene-plays-0-1", cx);
+            // Choosing closes the choice.
+            assert!(window.try_find(("scene-plays-nothing", 0usize)).is_none());
+        })
+        .expect("the window is open");
+        let scene = settings(cx).scenes[0].clone();
+        assert_eq!(scene.plays.as_ref(), Some(&library.favourites[1]));
+
+        // The scene's chip now carries what to play to the worker, and what
+        // it starts is remembered as recently played.
+        cx.update_window(window, |_, window, cx| {
+            window.click("back", cx);
+            window.click(("scene", 0usize), cx);
+        })
+        .expect("the window is open");
+        assert_eq!(log.take(), [Command::ApplyScene(scene)]);
+        cx.read(|cx| {
+            assert_eq!(
+                household.read(cx).recents(),
+                std::slice::from_ref(&library.favourites[1])
+            );
+        });
+
+        // Saving the same rooms again keeps the choice, and it can be undone.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("settings", cx);
+            window.click(("scene-plays", 0usize), cx);
+            window.click(("scene-plays-nothing", 0usize), cx);
+        })
+        .expect("the window is open");
+        assert_eq!(settings(cx).scenes[0].plays, None);
     }
 
     #[gpui_kit::test]

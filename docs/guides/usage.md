@@ -84,6 +84,13 @@ appears below the room list; click it to put the rooms back that way. Rooms
 playing with the scene's first room that the scene does not include are sent
 off on their own. Forget a scene from Settings.
 
+A scene can also start something playing. In Settings, click the note beside
+the scene and pick from what you have played from Sonibar lately and your
+favourites, playlists and radio stations. The scene then sets up its rooms and
+volumes and starts that, in one click. Pick **Leave the music alone** to go
+back to a scene that only groups. Saving the same rooms again, at new volumes,
+keeps what the scene plays.
+
 ## Queue
 
 The queue button on a room's card lists what the room has lined up. Click a

@@ -37,7 +37,7 @@ to sign in to, and nothing leaves your home.
   library shared on your network.
 - **The whole track.** See how far through it is and drag to move, shuffle and
   repeat, and open the queue to reorder or clear it.
-- **Scenes.** Save a grouping with its volumes and put it back in one click.
+- **Scenes.** Save a grouping with its volumes, and optionally what to play, and put it back in one click.
   Pause or group the whole house just as quickly.
 - **Shortcuts.** Global shortcuts for play, skip and volume that work from any
   application, and keys for everything in the popover.

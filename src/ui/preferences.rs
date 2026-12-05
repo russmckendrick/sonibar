@@ -12,7 +12,9 @@ use super::glass::{self, Glass};
 use super::{Page, PopoverView};
 use crate::assets::AppIcon;
 use crate::hotkeys::{self, Action};
+use crate::media::MediaItem;
 use crate::settings::{Appearance, Settings};
+use crate::sonos::Command;
 use crate::update::{self, UpdateCheck};
 
 /// The sections of the settings page that are not about how it looks.
@@ -48,6 +50,38 @@ impl PopoverView {
             });
         })
         .detach();
+    }
+
+    /// Opens or closes a scene's choice of what to play.
+    fn toggle_scene_choosing(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.scene_choosing.as_deref() == Some(name) {
+            self.scene_choosing = None;
+        } else {
+            self.scene_choosing = Some(name.to_owned());
+            // The choice is from what the household has saved.
+            self.send(Command::LoadMedia, cx);
+        }
+        cx.notify();
+    }
+
+    /// Everything a scene could be set to play: what has been played from
+    /// Sonibar lately, then the household's favourites, playlists and radio.
+    fn scene_choices(&self, cx: &Context<Self>) -> Vec<MediaItem> {
+        let household = self.household.read(cx);
+        let mut choices: Vec<MediaItem> = Vec::new();
+        let saved = household.library().into_iter().flat_map(|library| {
+            library
+                .favourites
+                .iter()
+                .chain(&library.playlists)
+                .chain(&library.radio)
+        });
+        for item in household.recents().iter().chain(saved) {
+            if item.is_playable() && !choices.iter().any(|known| known.uri == item.uri) {
+                choices.push(item.clone());
+            }
+        }
+        choices
     }
 
     pub(super) fn render_preferences(
@@ -211,30 +245,60 @@ impl PopoverView {
             .child(h_flex().flex_wrap().gap_1p5().pb_1().children(targets));
 
         // Scenes, and the way through to the alarms.
+        let choices = self.scene_choices(cx);
         let scenes: Vec<AnyElement> = settings
             .scenes
             .iter()
             .enumerate()
             .map(|(index, scene)| {
                 let name = scene.name.clone();
-                h_flex()
+                let choosing = self.scene_choosing.as_deref() == Some(scene.name.as_str());
+                let plays = scene.plays.as_ref();
+                let row = h_flex()
                     .items_center()
                     .gap_2()
-                    .h(px(30.0))
+                    .min_h(px(30.0))
                     .child(
                         Icon::new(AppIcon::Scene)
                             .with_size(px(14.0))
                             .text_color(glass.text_dim),
                     )
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .text_color(glass.text)
-                            .child(scene.name.clone()),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .text_color(glass.text)
+                                    .child(scene.name.clone()),
+                            )
+                            .when_some(plays, |words, item| {
+                                words.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .text_color(glass.text_dim)
+                                        .child(format!("Plays {}", item.title)),
+                                )
+                            }),
                     )
+                    .child({
+                        let label = format!("Choose what {} plays", scene.name);
+                        let id = ("scene-plays", index);
+                        // Filled while the scene has something to play.
+                        let button = if plays.is_some() {
+                            glass::filled_icon_button(id, AppIcon::Music, label, 24.0, glass)
+                        } else {
+                            glass::icon_button(id, AppIcon::Music, label, 24.0, glass)
+                                .text_color(glass.text_dim)
+                        };
+                        button.on_click(cx.listener({
+                            let name = name.clone();
+                            move |this, _, _, cx| this.toggle_scene_choosing(&name, cx)
+                        }))
+                    })
                     .child(
                         glass::icon_button(
                             ("scene-remove", index),
@@ -250,7 +314,61 @@ impl PopoverView {
                                 settings.scenes.retain(|scene| scene.name != name);
                             });
                         })),
-                    )
+                    );
+                if !choosing {
+                    return row.into_any_element();
+                }
+
+                // The choice: nothing, or one of what the household has.
+                let choose = |id: gpui_kit::ElementId,
+                              label: String,
+                              item: Option<MediaItem>,
+                              cx: &mut Context<Self>| {
+                    let chosen = scene.plays.as_ref().map(|item| &item.uri)
+                        == item.as_ref().map(|item| &item.uri);
+                    let name = scene.name.clone();
+                    glass::choice(id, label, chosen, glass)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let (name, item) = (name.clone(), item.clone());
+                            Appearance::update(cx, |settings| {
+                                settings.set_scene_plays(&name, item);
+                            });
+                            this.scene_choosing = None;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                };
+                let mut chips = vec![choose(
+                    ("scene-plays-nothing", index).into(),
+                    "Leave the music alone".to_owned(),
+                    None,
+                    cx,
+                )];
+                // What it plays now is offered even if the household has
+                // since dropped it, so the choice shown is never a lie.
+                let offered = plays
+                    .filter(|item| !choices.iter().any(|known| known.uri == item.uri))
+                    .into_iter()
+                    .chain(&choices);
+                for (place, item) in offered.enumerate() {
+                    chips.push(choose(
+                        format!("scene-plays-{index}-{place}").into(),
+                        shortened(&item.title),
+                        Some(item.clone()),
+                        cx,
+                    ));
+                }
+                let empty = chips.len() == 1;
+                v_flex()
+                    .child(row)
+                    .child(h_flex().flex_wrap().gap_1p5().pt_1().pb_2().children(chips))
+                    .when(empty, |picker| {
+                        picker.child(fine_print(
+                            "Nothing to choose from yet. Save a favourite in the Sonos app, \
+                             or play something from Media."
+                                .to_owned(),
+                        ))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -384,5 +502,16 @@ impl PopoverView {
                 about.into_any_element(),
             ],
         }
+    }
+}
+
+/// A title cut down to fit a chip.
+fn shortened(title: &str) -> String {
+    const LONGEST: usize = 28;
+    if title.chars().count() <= LONGEST {
+        title.to_owned()
+    } else {
+        let kept: String = title.chars().take(LONGEST - 1).collect();
+        format!("{}…", kept.trim_end())
     }
 }

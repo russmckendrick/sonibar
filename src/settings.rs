@@ -10,6 +10,7 @@ use gpui_kit::{App, Global, WindowAppearance};
 use serde::{Deserialize, Serialize};
 
 use crate::autostart;
+use crate::media::MediaItem;
 use crate::model::{Scene, SpeakerId};
 use crate::theme::{Palette, ThemeId};
 
@@ -133,10 +134,26 @@ impl Settings {
         }
     }
 
-    /// Saves a scene, replacing any other with the same name.
-    pub fn save_scene(&mut self, scene: Scene) {
-        self.scenes.retain(|saved| saved.name != scene.name);
+    /// Saves a scene, replacing any other with the same name. Saving the
+    /// rooms again does not forget what the scene was set to play.
+    pub fn save_scene(&mut self, mut scene: Scene) {
+        if let Some(at) = self
+            .scenes
+            .iter()
+            .position(|saved| saved.name == scene.name)
+        {
+            let replaced = self.scenes.remove(at);
+            scene.plays = scene.plays.or(replaced.plays);
+        }
         self.scenes.push(scene);
+    }
+
+    /// Sets what a saved scene starts playing, or with `None` that it leaves
+    /// the music alone.
+    pub fn set_scene_plays(&mut self, name: &str, plays: Option<MediaItem>) {
+        if let Some(scene) = self.scenes.iter_mut().find(|scene| scene.name == name) {
+            scene.plays = plays;
+        }
     }
 
     /// Carries over a choice made in an older version of the settings file.
@@ -334,6 +351,22 @@ mod tests {
                     volume: 14,
                 },
             ],
+            plays: None,
+        });
+        // A scene with something to play, saved before one without.
+        settings.save_scene(Scene {
+            name: "Breakfast".into(),
+            rooms: vec![SceneRoom {
+                id: "RINCON_B".into(),
+                volume: 18,
+            }],
+            plays: Some(MediaItem {
+                title: "Morning Radio".into(),
+                description: Some("TuneIn".into()),
+                uri: "x-sonosapi-stream:s1234?sid=254".into(),
+                metadata: "<DIDL-Lite><item id=\"F\"/></DIDL-Lite>".into(),
+                ..MediaItem::default()
+            }),
         });
         settings.save(&path).expect("settings save");
 
@@ -364,10 +397,25 @@ mod tests {
                 id: "RINCON_A".into(),
                 volume,
             }],
+            plays: None,
         };
         settings.save_scene(scene(10));
         settings.save_scene(scene(30));
         assert_eq!(settings.scenes, [scene(30)]);
+
+        // What it plays is set apart from its rooms, and outlives them
+        // being saved again.
+        let radio = MediaItem {
+            title: "Radio".into(),
+            uri: "x-rincon-mp3radio://example.invalid/stream".into(),
+            ..MediaItem::default()
+        };
+        settings.set_scene_plays("Evening", Some(radio.clone()));
+        settings.save_scene(scene(40));
+        assert_eq!(settings.scenes[0].plays, Some(radio));
+        assert_eq!(settings.scenes[0].rooms[0].volume, 40);
+        settings.set_scene_plays("Evening", None);
+        assert_eq!(settings.scenes, [scene(40)]);
     }
 
     #[test]

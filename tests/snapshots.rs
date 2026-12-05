@@ -65,6 +65,14 @@ fn main() {
                 },
             ),
             (theme, settings()),
+            (
+                theme,
+                State {
+                    name: "scene-plays",
+                    click: Some(Click::ScenePlays),
+                    ..settings()
+                },
+            ),
             (theme, page("media", Click::Media)),
             (theme, page("network", Click::Network)),
             (theme, page("network-details", Click::Node("E"))),
@@ -115,6 +123,8 @@ enum Click {
     /// A room's name, which opens a group to its speakers.
     Room(usize),
     Settings,
+    /// The settings page, with the choice of what the saved scene plays.
+    ScenePlays,
     Media,
     Network,
     /// The network page's list, with this speaker's details opened.
@@ -216,6 +226,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
                 id: "C".into(),
                 volume: 30,
             }],
+            plays: sample_library().favourites.first().cloned(),
         });
         settings.set_volume_limit(&SpeakerId("E".into()), 70);
         // No path: snapshots must not touch the user's settings.
@@ -289,6 +300,10 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             Some(Click::Group(index)) => window.click(("group", index), cx),
             Some(Click::Room(index)) => window.click(("room", index), cx),
             Some(Click::Settings) => window.click("settings", cx),
+            Some(Click::ScenePlays) => {
+                window.click("settings", cx);
+                window.click(("scene-plays", 0usize), cx);
+            }
             Some(Click::Media) => window.click("media", cx),
             Some(Click::Network) => window.click("network", cx),
             Some(Click::Node(id)) => {
@@ -472,7 +487,7 @@ fn sample_library() -> Library {
         title: title.to_owned(),
         description: Some(description.to_owned()),
         art_url: None,
-        uri: String::new(),
+        uri: format!("x-sample:{title}"),
         metadata: String::new(),
         collection,
         browse: None,

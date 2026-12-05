@@ -454,6 +454,9 @@ impl Household {
             Command::ApplyScene(scene) => {
                 self.regrouping
                     .extend(scene.rooms.iter().map(|room| SpeakerId(room.id.clone())));
+                if let Some(item) = &scene.plays {
+                    self.recents.record(item);
+                }
             }
             Command::PauseAll => {
                 for room in &mut self.rooms {
