@@ -13,6 +13,7 @@ No additions recorded yet.
 ## Fixed
 
 - The link button of a grouped room is now filled with the accent colour, so it can be read on the card of a playing room. It was an accent-coloured icon on an accent-tinted card, which all but vanished in themes such as Solarized Dark.
+- Buttons filled with the accent colour (pause, the link button of a grouped room, the chosen chip of a row) stay filled under the pointer. They used to take the faint hover wash of an ordinary button, which made them look switched off.
 - Accent-coloured icons and text drawn on the glass (shuffle and repeat when on, the current track in the queue, the note for audio without artwork, the tick beside the chosen theme) are strengthened where a theme's accent sits too close to its background.
 
 ## Removed

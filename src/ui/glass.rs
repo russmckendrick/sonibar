@@ -37,6 +37,10 @@ pub struct Glass {
     pub danger: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
+    /// The accent under the pointer and while pressed, for controls filled
+    /// with it.
+    pub accent_hover: Hsla,
+    pub accent_active: Hsla,
     /// The accent for text and icons drawn straight on the glass. A theme's
     /// accent is chosen to be a fill, and can sit too close to the glass to
     /// be read as a line.
@@ -122,6 +126,10 @@ impl Glass {
             danger: rgb(if palette.dark { 0xFF8A80 } else { 0xC62828 }).into(),
             accent,
             on_accent: rgb(palette.on_accent).into(),
+            // A filled control answers the pointer by leaning towards the
+            // text colour: lighter in a dark theme, darker in a light one.
+            accent_hover: rgb(blend(palette.accent, palette.text, 0.88)).into(),
+            accent_active: rgb(blend(palette.accent, palette.text, 0.76)).into(),
             accent_text: rgb(accent_text).into(),
             accent_wash: accent.opacity(if palette.dark { 0.13 } else { 0.1 }),
         }
@@ -232,6 +240,27 @@ pub fn panel(glass: &Glass) -> Div {
 /// `Stateful<Div>`.
 pub type Button = ObservedElement<Stateful<Div>>;
 
+/// How a control is painted. An element's hover style can be set only once,
+/// so a control is told this when it is made rather than restyled afterwards.
+#[derive(Clone, Copy)]
+enum Fill {
+    /// Clear until the pointer is over it.
+    Plain,
+    /// The accent, to show it is on or the one chosen. It stays filled under
+    /// the pointer, where the usual wash would make it look switched off.
+    Accent,
+}
+
+impl Fill {
+    /// What the control shows under the pointer and while pressed.
+    fn response(self, glass: &Glass) -> (Hsla, Hsla) {
+        match self {
+            Self::Plain => (glass.control_hover, glass.control_active),
+            Self::Accent => (glass.accent_hover, glass.accent_active),
+        }
+    }
+}
+
 /// A round, icon-only button. The label is what assistive technology and the
 /// tooltip say; the caller adds `on_click`.
 pub fn icon_button(
@@ -241,8 +270,32 @@ pub fn icon_button(
     diameter: f32,
     glass: &Glass,
 ) -> Button {
+    round_button(id, icon, label, diameter, glass, Fill::Plain)
+}
+
+/// An icon button filled with the accent: one that is on.
+pub fn filled_icon_button(
+    id: impl Into<ElementId>,
+    icon: AppIcon,
+    label: impl Into<SharedString>,
+    diameter: f32,
+    glass: &Glass,
+) -> Button {
+    round_button(id, icon, label, diameter, glass, Fill::Accent)
+        .bg(glass.accent)
+        .text_color(glass.on_accent)
+}
+
+fn round_button(
+    id: impl Into<ElementId>,
+    icon: AppIcon,
+    label: impl Into<SharedString>,
+    diameter: f32,
+    glass: &Glass,
+    fill: Fill,
+) -> Button {
     let label: SharedString = label.into();
-    let (hover, active) = (glass.control_hover, glass.control_active);
+    let (hover, active) = fill.response(glass);
 
     div()
         .id(id)
@@ -269,8 +322,17 @@ pub fn pill_button(
     label: impl Into<SharedString>,
     glass: &Glass,
 ) -> Button {
+    pill(id, label, glass, Fill::Plain)
+}
+
+fn pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    glass: &Glass,
+    fill: Fill,
+) -> Button {
     let label: SharedString = label.into();
-    let (hover, active) = (glass.control_hover, glass.control_active);
+    let (hover, active) = fill.response(glass);
 
     div()
         .id(id)
@@ -296,17 +358,30 @@ pub fn pill_button(
 
 /// A small pill: one of a row of choices or actions.
 pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, glass: &Glass) -> Button {
-    pill_button(id, label, glass)
-        .h(px(26.0))
-        .px_3()
-        .text_size(px(12.0))
+    small(pill(id, label, glass, Fill::Plain))
 }
 
-/// A chip that is the one chosen of its row.
-pub fn chosen(chip: Button, glass: &Glass) -> Button {
-    chip.bg(glass.accent)
-        .border_color(glass.accent)
-        .text_color(glass.on_accent)
+fn small(pill: Button) -> Button {
+    pill.h(px(26.0)).px_3().text_size(px(12.0))
+}
+
+/// A chip that is one of a row of choices. The one chosen is filled with the
+/// accent.
+pub fn choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    chosen: bool,
+    glass: &Glass,
+) -> Button {
+    let fill = if chosen { Fill::Accent } else { Fill::Plain };
+    let chip = small(pill(id, label, glass, fill));
+    if chosen {
+        chip.bg(glass.accent)
+            .border_color(glass.accent)
+            .text_color(glass.on_accent)
+    } else {
+        chip
+    }
 }
 
 /// The words of one line of settings: what it is, and a line about it

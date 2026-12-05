@@ -197,16 +197,12 @@ impl PopoverView {
             .into_iter()
             .enumerate()
             .map(|(index, (id, name))| {
-                let chip = glass::chip(("sound-speaker", index), name, glass);
-                if id == speaker {
-                    glass::chosen(chip, glass)
-                } else {
-                    chip
-                }
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.choose_sound_speaker(&id, cx);
-                }))
-                .into_any_element()
+                let chosen = id == speaker;
+                glass::choice(("sound-speaker", index), name, chosen, glass)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_sound_speaker(&id, cx);
+                    }))
+                    .into_any_element()
             })
             .collect();
         let page = page.when(!chips.is_empty(), |page| {

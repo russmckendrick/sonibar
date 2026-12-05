@@ -188,17 +188,13 @@ impl PopoverView {
             .enumerate()
             .map(|(index, room)| {
                 let id = room.id.clone();
-                let chip = glass::chip(("target", index), room.display_name(), glass);
-                if room.id == target {
-                    glass::chosen(chip, glass)
-                } else {
-                    chip
-                }
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.target = Some(id.clone());
-                    cx.notify();
-                }))
-                .into_any_element()
+                let chosen = room.id == target;
+                glass::choice(("target", index), room.display_name(), chosen, glass)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.target = Some(id.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
             })
             .collect();
 

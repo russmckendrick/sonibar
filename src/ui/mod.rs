@@ -1213,12 +1213,13 @@ impl PopoverView {
         let editing = self.editing.as_ref() == Some(&room.id);
         let id = room.id.clone();
 
-        glass::icon_button(("group", index), AppIcon::Link, "Group rooms", 28.0, glass)
-            .text_color(glass.text_dim)
-            .when(editing || room.is_grouped(), |button| {
-                button.bg(glass.accent).text_color(glass.on_accent)
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_editing(&id, cx)))
+        let button = if editing || room.is_grouped() {
+            glass::filled_icon_button(("group", index), AppIcon::Link, "Group rooms", 28.0, glass)
+        } else {
+            glass::icon_button(("group", index), AppIcon::Link, "Group rooms", 28.0, glass)
+                .text_color(glass.text_dim)
+        };
+        button.on_click(cx.listener(move |this, _, _, cx| this.toggle_editing(&id, cx)))
     }
 
     /// What stands for the room's audio: the track's artwork, a record for
@@ -1302,24 +1303,18 @@ impl PopoverView {
                 })),
             )
             .child(
-                glass::icon_button(
-                    ("toggle", index),
-                    if playing {
-                        AppIcon::Pause
-                    } else {
-                        AppIcon::Play
-                    },
-                    if playing { "Pause" } else { "Play" },
-                    36.0,
-                    glass,
-                )
-                .map(|button| {
-                    if playing {
-                        button.bg(glass.accent).text_color(glass.on_accent)
-                    } else {
-                        button.bg(glass.control)
-                    }
-                })
+                if playing {
+                    glass::filled_icon_button(
+                        ("toggle", index),
+                        AppIcon::Pause,
+                        "Pause",
+                        36.0,
+                        glass,
+                    )
+                } else {
+                    glass::icon_button(("toggle", index), AppIcon::Play, "Play", 36.0, glass)
+                        .bg(glass.control)
+                }
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |this, _, _, cx| {

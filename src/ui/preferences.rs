@@ -120,31 +120,23 @@ impl PopoverView {
         // Which room the shortcuts work on.
         let rooms = self.household.read(cx).speakers();
         let mut targets = vec![{
-            let chip = glass::chip("default-room-auto", "Whatever is playing", glass);
-            if settings.default_room.is_none() {
-                glass::chosen(chip, glass)
-            } else {
-                chip
-            }
-            .on_click(cx.listener(|_, _, _, cx| {
-                Appearance::update(cx, |settings| settings.default_room = None);
-            }))
-            .into_any_element()
+            let chosen = settings.default_room.is_none();
+            glass::choice("default-room-auto", "Whatever is playing", chosen, glass)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    Appearance::update(cx, |settings| settings.default_room = None);
+                }))
+                .into_any_element()
         }];
         for (index, room) in rooms.into_iter().enumerate() {
-            let chip = glass::chip(("default-room", index), room.name.clone(), glass);
             let id = room.id.0;
+            let chosen = settings.default_room.as_ref() == Some(&id);
             targets.push(
-                if settings.default_room.as_ref() == Some(&id) {
-                    glass::chosen(chip, glass)
-                } else {
-                    chip
-                }
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    let id = id.clone();
-                    Appearance::update(cx, |settings| settings.default_room = Some(id));
-                }))
-                .into_any_element(),
+                glass::choice(("default-room", index), room.name.clone(), chosen, glass)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let id = id.clone();
+                        Appearance::update(cx, |settings| settings.default_room = Some(id));
+                    }))
+                    .into_any_element(),
             );
         }
         let (_, rejected) = hotkeys::bindings(&settings.hotkeys);
