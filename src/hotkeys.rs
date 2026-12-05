@@ -56,6 +56,109 @@ impl Action {
             Self::VolumeDown => &hotkeys.volume_down,
         }
     }
+
+    /// Gives this action a shortcut, taking it from any other action that
+    /// had it: one shortcut cannot do two things. Empty leaves it with none.
+    pub fn set_shortcut(self, hotkeys: &mut Hotkeys, shortcut: &str) {
+        if !shortcut.is_empty() {
+            let wanted = HotKey::from_str(shortcut).ok().map(|hotkey| hotkey.id());
+            for other in Self::ALL {
+                let theirs = HotKey::from_str(other.shortcut(hotkeys).trim())
+                    .ok()
+                    .map(|hotkey| hotkey.id());
+                if other != self && wanted.is_some() && theirs == wanted {
+                    *other.slot(hotkeys) = String::new();
+                }
+            }
+        }
+        *self.slot(hotkeys) = shortcut.to_owned();
+    }
+
+    fn slot(self, hotkeys: &mut Hotkeys) -> &mut String {
+        match self {
+            Self::PlayPause => &mut hotkeys.play_pause,
+            Self::Next => &mut hotkeys.next,
+            Self::Previous => &mut hotkeys.previous,
+            Self::VolumeUp => &mut hotkeys.volume_up,
+            Self::VolumeDown => &mut hotkeys.volume_down,
+        }
+    }
+}
+
+/// The keys held down with a pressed key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Command on macOS, the Windows or Super key elsewhere.
+    pub platform: bool,
+}
+
+/// A pressed key, as the window reports it, written the way the settings
+/// keep a shortcut: `ctrl+alt+KeyN`. `None` for a key that cannot be a
+/// shortcut, or one pressed without Control, Alt or Command: a global
+/// shortcut on a bare or shifted key would take that key away from typing
+/// everywhere. Function keys are the exception.
+pub fn written(key: &str, held: Held) -> Option<String> {
+    let name = match key {
+        "space" => "Space".to_owned(),
+        "up" => "ArrowUp".to_owned(),
+        "down" => "ArrowDown".to_owned(),
+        "left" => "ArrowLeft".to_owned(),
+        "right" => "ArrowRight".to_owned(),
+        "enter" => "Enter".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "-" => "Minus".to_owned(),
+        "=" => "Equal".to_owned(),
+        "[" => "BracketLeft".to_owned(),
+        "]" => "BracketRight".to_owned(),
+        ";" => "Semicolon".to_owned(),
+        "'" => "Quote".to_owned(),
+        "," => "Comma".to_owned(),
+        "." => "Period".to_owned(),
+        "/" => "Slash".to_owned(),
+        "\\" => "Backslash".to_owned(),
+        "`" => "Backquote".to_owned(),
+        _ => {
+            let mut letters = key.chars();
+            match (letters.next(), letters.as_str()) {
+                (Some(letter), "") if letter.is_ascii_alphabetic() => {
+                    format!("Key{}", letter.to_ascii_uppercase())
+                }
+                (Some(digit), "") if digit.is_ascii_digit() => format!("Digit{digit}"),
+                (Some('f'), number)
+                    if number.parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) =>
+                {
+                    format!("F{number}")
+                }
+                _ => return None,
+            }
+        }
+    };
+    let function_key = name.starts_with('F') && name[1..].parse::<u8>().is_ok();
+    if !(held.control || held.alt || held.platform || function_key) {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for (down, modifier) in [
+        (held.control, "ctrl"),
+        (held.alt, "alt"),
+        (held.shift, "shift"),
+        (held.platform, "cmd"),
+    ] {
+        if down {
+            parts.push(modifier);
+        }
+    }
+    parts.push(&name);
+    let shortcut = parts.join("+");
+    // Only what the system will be able to register is worth keeping.
+    HotKey::from_str(&shortcut).is_ok().then_some(shortcut)
 }
 
 /// A shortcut as written in the settings, set out for reading: `⌃⌥Space`
@@ -177,7 +280,9 @@ impl GlobalHotkeys {
             Err(poisoned) => poisoned.into_inner(),
         };
         actions.clear();
-        if !hotkeys.enabled {
+        // While one is being chosen, pressing a shortcut must reach the
+        // window choosing it, and not do what the shortcut does.
+        if !hotkeys.enabled || hotkeys.choosing {
             return Vec::new();
         }
 
@@ -230,6 +335,66 @@ mod tests {
             actions,
             [Action::PlayPause, Action::VolumeUp, Action::VolumeDown]
         );
+    }
+
+    #[test]
+    fn a_pressed_key_is_written_as_the_settings_keep_it() {
+        let held = Held {
+            control: true,
+            alt: true,
+            ..Held::default()
+        };
+        assert_eq!(written("space", held).as_deref(), Some("ctrl+alt+Space"));
+        assert_eq!(written("n", held).as_deref(), Some("ctrl+alt+KeyN"));
+        assert_eq!(written("7", held).as_deref(), Some("ctrl+alt+Digit7"));
+        assert_eq!(written("up", held).as_deref(), Some("ctrl+alt+ArrowUp"));
+        assert_eq!(written("/", held).as_deref(), Some("ctrl+alt+Slash"));
+        let everything = Held {
+            control: true,
+            alt: true,
+            shift: true,
+            platform: true,
+        };
+        assert_eq!(
+            written("k", everything).as_deref(),
+            Some("ctrl+alt+shift+cmd+KeyK")
+        );
+        // A bare or shifted key would be taken away from typing everywhere.
+        assert_eq!(written("n", Held::default()), None);
+        let shifted = Held {
+            shift: true,
+            ..Held::default()
+        };
+        assert_eq!(written("n", shifted), None);
+        // A function key is fine on its own.
+        assert_eq!(written("f9", Held::default()).as_deref(), Some("F9"));
+        assert_eq!(written("f99", held), None);
+        // Keys that are not a shortcut's to take.
+        assert_eq!(written("escape", held), None);
+        assert_eq!(written("shift", held), None);
+
+        // Everything written is something the system can be asked for.
+        for key in [
+            "a", "z", "0", "9", "f1", "f24", "-", "=", "[", "]", ";", "'", ",", ".", "/", "\\",
+            "`", "enter", "tab", "home", "end", "pageup", "pagedown",
+        ] {
+            assert!(written(key, held).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_given_to_one_action_is_taken_from_another() {
+        let mut hotkeys = Hotkeys::default();
+        // Written differently, it is still the same keys.
+        Action::Next.set_shortcut(&mut hotkeys, "alt+ctrl+Space");
+        assert_eq!(hotkeys.next, "alt+ctrl+Space");
+        assert_eq!(hotkeys.play_pause, "");
+        assert_eq!(hotkeys.previous, Hotkeys::default().previous);
+
+        Action::Next.set_shortcut(&mut hotkeys, "");
+        assert_eq!(hotkeys.next, "");
+        // Two actions may both have none.
+        assert_eq!(hotkeys.play_pause, "");
     }
 
     #[test]

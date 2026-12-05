@@ -4,14 +4,14 @@
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
 };
 
 use super::glass::{self, Glass};
 use super::{Page, PopoverView};
 use crate::assets::AppIcon;
-use crate::hotkeys::{self, Action};
+use crate::hotkeys::{self, Action, Held};
 use crate::media::MediaItem;
 use crate::settings::{Appearance, Settings};
 use crate::sonos::Command;
@@ -50,6 +50,50 @@ impl PopoverView {
             });
         })
         .detach();
+    }
+
+    /// Starts or stops waiting for the keys of a global shortcut. While
+    /// waiting, the shortcuts are not registered, so pressing one reaches
+    /// this window.
+    pub(super) fn choose_shortcut(&mut self, action: Option<Action>, cx: &mut Context<Self>) {
+        self.shortcut_choosing = action;
+        let choosing = action.is_some();
+        Appearance::update(cx, |settings| settings.hotkeys.choosing = choosing);
+        cx.notify();
+    }
+
+    /// Takes a key pressed while a shortcut is being chosen. Returns whether
+    /// one was, and so whether the key has been dealt with.
+    pub(super) fn shortcut_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(action) = self.shortcut_choosing else {
+            return false;
+        };
+        let keystroke = &event.keystroke;
+        let held = Held {
+            control: keystroke.modifiers.control,
+            alt: keystroke.modifiers.alt,
+            shift: keystroke.modifiers.shift,
+            platform: keystroke.modifiers.platform,
+        };
+        let shortcut = match keystroke.key.as_str() {
+            // Escape leaves the shortcut as it was.
+            "escape" => None,
+            // Backspace or Delete on its own leaves the action with none.
+            "backspace" | "delete" if !keystroke.modifiers.modified() => Some(String::new()),
+            key => match hotkeys::written(key, held) {
+                Some(shortcut) => Some(shortcut),
+                // Not a shortcut yet: a key with nothing held, or one that
+                // cannot be used. Keep waiting.
+                None => return true,
+            },
+        };
+        if let Some(shortcut) = shortcut {
+            Appearance::update(cx, |settings| {
+                action.set_shortcut(&mut settings.hotkeys, &shortcut);
+            });
+        }
+        self.choose_shortcut(None, cx);
+        true
     }
 
     /// Opens or closes a scene's choice of what to play.
@@ -176,9 +220,16 @@ impl PopoverView {
         let (_, rejected) = hotkeys::bindings(&settings.hotkeys);
         let bindings: Vec<AnyElement> = Action::ALL
             .into_iter()
-            .map(|action| {
+            .enumerate()
+            .map(|(index, action)| {
                 let shortcut = action.shortcut(&settings.hotkeys);
                 let understood = !rejected.iter().any(|bad| bad == shortcut.trim());
+                let choosing = self.shortcut_choosing == Some(action);
+                let (hover, active) = if choosing {
+                    (glass.accent_hover, glass.accent_active)
+                } else {
+                    (glass.control_hover, glass.control_active)
+                };
                 h_flex()
                     .items_center()
                     .justify_between()
@@ -191,12 +242,37 @@ impl PopoverView {
                     )
                     .child(
                         div()
+                            .id(("shortcut", index))
+                            .role(Role::Button)
+                            .aria_label(format!("Change the shortcut for {}", action.name()))
+                            .test_support()
                             .px_2()
                             .rounded(px(6.0))
-                            .bg(glass.control)
+                            .cursor_pointer()
+                            .bg(if choosing {
+                                glass.accent
+                            } else {
+                                glass.control
+                            })
+                            .hover(move |style| style.bg(hover))
+                            .active(move |style| style.bg(active))
                             .text_size(px(12.0))
-                            .text_color(if understood { glass.text } else { glass.danger })
-                            .child(if shortcut.trim().is_empty() {
+                            .text_color(if choosing {
+                                glass.on_accent
+                            } else if understood {
+                                glass.text
+                            } else {
+                                glass.danger
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // A second click gives up on choosing.
+                                let action =
+                                    (this.shortcut_choosing != Some(action)).then_some(action);
+                                this.choose_shortcut(action, cx);
+                            }))
+                            .child(if choosing {
+                                "Press the keys…".to_owned()
+                            } else if shortcut.trim().is_empty() {
                                 "None".to_owned()
                             } else if understood {
                                 hotkeys::display(shortcut)
@@ -231,9 +307,14 @@ impl PopoverView {
             )
             .children(bindings)
             .child(fine_print(
-                "To change a shortcut, edit it in config.toml. A media key such as \
-                 MediaPlayPause can be used where the system allows."
-                    .to_owned(),
+                if self.shortcut_choosing.is_some() {
+                    "Hold Control, Alt or Command and press a key. Escape keeps the old \
+                     shortcut; Backspace leaves it with none."
+                } else {
+                    "Click a shortcut to change it. A media key such as MediaPlayPause can \
+                     be set in config.toml where the system allows."
+                }
+                .to_owned(),
             ))
             .child(
                 div()

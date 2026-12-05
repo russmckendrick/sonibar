@@ -219,6 +219,8 @@ pub struct PopoverView {
     editing: Option<SpeakerId>,
     /// The saved scene, by name, whose choice of what to play is open.
     scene_choosing: Option<String>,
+    /// The global shortcut waiting for keys to be pressed for it.
+    shortcut_choosing: Option<crate::hotkeys::Action>,
     /// The room the media page will play in, once one has been picked.
     target: Option<SpeakerId>,
     /// Speakers whose details are open on the network page.
@@ -286,6 +288,13 @@ impl PopoverView {
                 }
             }),
             cx.observe_global::<Appearance>(|_, cx| cx.notify()),
+            // A popover closed part-way through choosing a shortcut must
+            // not leave the shortcuts switched off.
+            cx.on_release(|this, cx| {
+                if this.shortcut_choosing.is_some() {
+                    Appearance::update(cx, |settings| settings.hotkeys.choosing = false);
+                }
+            }),
             // A popover goes away when the user clicks elsewhere.
             cx.observe_window_activation(window, |this, window, _| {
                 if window.is_window_active() {
@@ -345,6 +354,7 @@ impl PopoverView {
             expanded: HashSet::new(),
             editing: None,
             scene_choosing: None,
+            shortcut_choosing: None,
             target: None,
             inspecting: HashSet::new(),
             network_view: NetworkView::Map,
@@ -368,6 +378,10 @@ impl PopoverView {
     }
 
     fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        // Leaving Settings gives up on a shortcut being chosen.
+        if self.shortcut_choosing.is_some() {
+            self.choose_shortcut(None, cx);
+        }
         // These pages show what the speakers say now, not what they said
         // the last time the page was open.
         match page {
@@ -1570,6 +1584,10 @@ impl Render for PopoverView {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // Keys pressed for a shortcut being chosen are not commands.
+                if this.shortcut_key(event, cx) {
+                    return;
+                }
                 if event.keystroke.key != "escape" {
                     this.handle_key(event, cx);
                     return;
@@ -3172,6 +3190,52 @@ mod tests {
                 .map(|room| room.id.clone())
         });
         assert_eq!(default, Some(id("RINCON_A")));
+
+        // A shortcut is changed by clicking it and pressing the new keys.
+        let press = |keys: &'static str, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            let keystroke = gpui_kit::Keystroke::parse(keys).expect("a keystroke");
+            window.dispatch_keystroke(keystroke, cx);
+        };
+        cx.update_window(window, |_, window, cx| {
+            window.click(("shortcut", 1usize), cx);
+            // Meanwhile none of them is registered.
+            assert!(Appearance::settings(cx).hotkeys.choosing);
+            // A key on its own is not a shortcut, and is not a command.
+            press("n", window, cx);
+            assert!(Appearance::settings(cx).hotkeys.choosing);
+            // Taking another action's keys leaves that one with none.
+            press("ctrl-alt-space", window, cx);
+        })
+        .expect("the window is open");
+        let hotkeys = settings(cx).hotkeys;
+        assert!(!hotkeys.choosing);
+        assert_eq!(hotkeys.next, "ctrl+alt+Space");
+        assert_eq!(hotkeys.play_pause, "");
+
+        cx.update_window(window, |_, window, cx| {
+            // Escape keeps what was there, and stays on the page.
+            window.click(("shortcut", 0usize), cx);
+            press("escape", window, cx);
+            assert!(window.try_find("hotkeys").is_some());
+            assert_eq!(Appearance::settings(cx).hotkeys.play_pause, "");
+            window.click(("shortcut", 0usize), cx);
+            press("cmd-shift-p", window, cx);
+            // Backspace leaves an action with no shortcut.
+            window.click(("shortcut", 1usize), cx);
+            press("backspace", window, cx);
+            // Leaving the page gives up, and puts the shortcuts back.
+            window.click(("shortcut", 2usize), cx);
+            window.click("back", cx);
+        })
+        .expect("the window is open");
+        let hotkeys = settings(cx).hotkeys;
+        assert!(!hotkeys.choosing);
+        assert_eq!(hotkeys.play_pause, "shift+cmd+KeyP");
+        assert_eq!(hotkeys.next, "");
+        assert_eq!(
+            hotkeys.previous,
+            crate::settings::Hotkeys::default().previous
+        );
         // None of it touches the speakers.
         assert_eq!(log.take(), []);
     }

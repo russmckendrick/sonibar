@@ -211,12 +211,19 @@ particular room, or whatever is playing.
 | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>↑</kbd> | Volume up |
 | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>↓</kbd> | Volume down |
 
-To change one, quit Sonibar, edit it under `[hotkeys]` in `config.toml`
-(below), and start Sonibar again. Each is modifiers and a key joined by `+`:
-`ctrl`, `alt`, `shift` and `cmd` (or `super`), then a key such as `Space`,
-`ArrowUp`, `KeyN` or `F9`. Leave one empty to do without it. A media key such
-as `MediaPlayPause` can be used where the system lets an application claim
-it. A shortcut Sonibar cannot make sense of is shown in red.
+To change one, click it and press the new keys: a key with Control, Alt or
+Command held, or a function key on its own. Escape keeps the old shortcut and
+Backspace leaves the action with none. Keys that another action already had
+are taken from it. While you are choosing, none of the shortcuts is active, so
+pressing an existing one does nothing to the music.
+
+They can also be edited under `[hotkeys]` in `config.toml` (below), with
+Sonibar quit. Each is modifiers and a key joined by `+`: `ctrl`, `alt`,
+`shift` and `cmd` (or `super`), then a key such as `Space`, `ArrowUp`, `KeyN`
+or `F9`. Leave one empty to do without it. A media key such as
+`MediaPlayPause` can only be set there, and only works where the system lets
+an application claim it. A shortcut Sonibar cannot make sense of is shown in
+red.
 
 On Linux, global shortcuts need X11; under Wayland the compositor does not let
 applications register them.

@@ -55,6 +55,10 @@ pub struct Hotkeys {
     pub previous: String,
     pub volume_up: String,
     pub volume_down: String,
+    /// Set while a shortcut is being chosen in Settings, when none of them
+    /// is registered. Never written down.
+    #[serde(skip)]
+    pub choosing: bool,
 }
 
 impl Default for Hotkeys {
@@ -66,6 +70,7 @@ impl Default for Hotkeys {
             previous: "ctrl+alt+ArrowLeft".to_owned(),
             volume_up: "ctrl+alt+ArrowUp".to_owned(),
             volume_down: "ctrl+alt+ArrowDown".to_owned(),
+            choosing: false,
         }
     }
 }
