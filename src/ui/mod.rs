@@ -56,7 +56,7 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 const SLIDER_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The height the popover wants for a household, before the screen has its say.
-pub fn preferred_height(household: &Household) -> f32 {
+pub fn preferred_height(household: &Household, cx: &App) -> f32 {
     const HEADER: f32 = 66.0;
     const FULL_CARD: f32 = 110.0;
     // The line a track's progress is shown on.
@@ -85,12 +85,24 @@ pub fn preferred_height(household: &Household) -> f32 {
             card + GAP
         })
         .sum();
-    let below = if playback::has_actions(rooms) {
+    let pinned = !Appearance::settings(cx).pins.is_empty();
+    let below = if playback::has_actions(rooms, pinned) {
         ACTIONS
     } else {
         SPARE
     };
     (HEADER + cards + below).clamp(280.0, 680.0)
+}
+
+/// A title cut down to fit a chip.
+fn shortened(title: &str) -> String {
+    const LONGEST: usize = 28;
+    if title.chars().count() <= LONGEST {
+        title.to_owned()
+    } else {
+        let kept: String = title.chars().take(LONGEST - 1).collect();
+        format!("{}…", kept.trim_end())
+    }
 }
 
 /// Opens a window showing a view, with nothing painted behind it.
@@ -408,7 +420,7 @@ impl PopoverView {
         // Grow or shrink by the difference between what the two pages want,
         // leaving the width and anything else about the window as it is.
         let wanted = |page| {
-            let rooms = preferred_height(self.household.read(cx));
+            let rooms = preferred_height(self.household.read(cx), cx);
             match page {
                 Page::Rooms => rooms,
                 Page::Media
@@ -2774,6 +2786,61 @@ mod tests {
         })
         .expect("the window is open");
         assert_eq!(settings(cx).scenes[0].plays, None);
+    }
+
+    #[gpui_kit::test]
+    fn something_pinned_plays_from_below_the_rooms(cx: &mut TestAppContext) {
+        // One idle room: nothing else would be offered below it.
+        let rooms = vec![room("RINCON_A", "Kitchen", Transport::Stopped)];
+        let (window, household, log) = open_settled(cx, Connection::Connected, rooms);
+        let library = Library {
+            favourites: vec![favourite("Radio", false), favourite("Album", true)],
+            ..Library::default()
+        };
+        cx.update(|cx| {
+            household.update(cx, |household, cx| {
+                household.set_library(library.clone());
+                cx.notify();
+            })
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("pin", 0usize)).is_none());
+            window.click("media", cx);
+            // Pinning is not playing: the page stays open.
+            window.click("media-favourite-1-pin", cx);
+            assert!(window.try_find("media-favourite-0").is_some());
+        })
+        .expect("the window is open");
+        assert_eq!(log.take(), [Command::LoadMedia]);
+        assert_eq!(
+            settings(cx).pins,
+            std::slice::from_ref(&library.favourites[1])
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            window.click("back", cx);
+            window.click(("pin", 0usize), cx);
+        })
+        .expect("the window is open");
+        assert_eq!(
+            log.take(),
+            [Command::PlayMedia {
+                room: id("RINCON_A"),
+                item: library.favourites[1].clone(),
+            }]
+        );
+
+        // The same button takes it down again.
+        cx.update_window(window, |_, window, cx| {
+            window.click("media", cx);
+            window.click("media-favourite-1-pin", cx);
+            window.click("back", cx);
+            assert!(window.try_find(("pin", 0usize)).is_none());
+        })
+        .expect("the window is open");
+        assert_eq!(settings(cx).pins, []);
     }
 
     #[gpui_kit::test]

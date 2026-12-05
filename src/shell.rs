@@ -198,7 +198,7 @@ impl Shell {
             .collect();
         let wanted = size(
             px(ui::WIDTH),
-            px(ui::preferred_height(self.household.read(cx))),
+            px(ui::preferred_height(self.household.read(cx), cx)),
         );
         let placement =
             placement::place(anchor, &screens, wanted).context("no display to open on")?;

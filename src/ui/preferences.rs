@@ -434,7 +434,7 @@ impl PopoverView {
                 for (place, item) in offered.enumerate() {
                     chips.push(choose(
                         format!("scene-plays-{index}-{place}").into(),
-                        shortened(&item.title),
+                        super::shortened(&item.title),
                         Some(item.clone()),
                         cx,
                     ));
@@ -583,16 +583,5 @@ impl PopoverView {
                 about.into_any_element(),
             ],
         }
-    }
-}
-
-/// A title cut down to fit a chip.
-fn shortened(title: &str) -> String {
-    const LONGEST: usize = 28;
-    if title.chars().count() <= LONGEST {
-        title.to_owned()
-    } else {
-        let kept: String = title.chars().take(LONGEST - 1).collect();
-        format!("{}…", kept.trim_end())
     }
 }

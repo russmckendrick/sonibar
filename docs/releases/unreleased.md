@@ -4,6 +4,7 @@ Changes that should be included in the next release go here. Keep this file curr
 
 ## Added
 
+- Anything on the Media page can be pinned below the room list, where one click plays it in the room the shortcuts control.
 - Global shortcuts can be changed in Settings: click one and press the new keys. Escape keeps the old shortcut, Backspace leaves the action with none, and keys another action had are taken from it.
 
 ## Changed

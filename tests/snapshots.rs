@@ -229,6 +229,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             plays: sample_library().favourites.first().cloned(),
         });
         settings.set_volume_limit(&SpeakerId("E".into()), 70);
+        settings.toggle_pin(&sample_library().radio[0]);
         // No path: snapshots must not touch the user's settings.
         Appearance::install(settings, None, cx);
     });
@@ -273,7 +274,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
                     );
                 }
             });
-            let height = ui::preferred_height(household.read(cx)) + state.extra_height;
+            let height = ui::preferred_height(household.read(cx), cx) + state.extra_height;
             let dark = Appearance::palette(cx).dark;
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::new(

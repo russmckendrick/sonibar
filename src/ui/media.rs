@@ -17,6 +17,7 @@ use super::{Page, PopoverView, record, television};
 use crate::assets::AppIcon;
 use crate::media::{self, MediaItem};
 use crate::model::{self, Room, SpeakerId};
+use crate::settings::Appearance;
 use crate::sonos::Command;
 
 /// One line of a media list: the item, and what choosing it does.
@@ -469,6 +470,33 @@ impl PopoverView {
                                 .child(description),
                         )
                     }),
+            )
+            // Anything a room can be handed can be pinned below the rooms.
+            .when(
+                matches!(entry.play, Some(Command::PlayMedia { .. })),
+                |row| {
+                    let pinned = Appearance::settings(cx).is_pinned(item);
+                    let pin_id = SharedString::from(format!("{id}-pin"));
+                    let label = if pinned {
+                        format!("Unpin {}", item.title)
+                    } else {
+                        format!("Pin {} below the rooms", item.title)
+                    };
+                    let button = if pinned {
+                        glass::filled_icon_button(pin_id, AppIcon::Pin, label, 28.0, glass)
+                    } else {
+                        glass::icon_button(pin_id, AppIcon::Pin, label, 28.0, glass)
+                            .text_color(glass.text_faint)
+                    };
+                    row.child(button.on_click(cx.listener({
+                        let item = item.clone();
+                        move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            let item = item.clone();
+                            Appearance::update(cx, |settings| settings.toggle_pin(&item));
+                        }
+                    })))
+                },
             )
             .map(|row| match (opens, play) {
                 // Looked inside by the row, played whole by this button.

@@ -50,8 +50,8 @@ macro_rules! embedded_icons {
 }
 
 embedded_icons!(
-    /// The icons the popover's controls use. `Mark` and the two `Record…`
-    /// layers are this project's own; everything else is Phosphor.
+    /// The icons the popover's controls use. `Mark`, `Pin` and the two
+    /// `Record…` layers are this project's own; everything else is Phosphor.
     AppIcon,
     "icons",
     {
@@ -75,6 +75,7 @@ embedded_icons!(
         Network => "wifi-high",
         Next => "skip-forward",
         Pause => "pause",
+        Pin => "pin",
         Play => "play",
         Power => "power",
         Previous => "skip-back",

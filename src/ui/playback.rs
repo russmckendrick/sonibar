@@ -18,19 +18,21 @@ use crate::sonos::Command;
 
 /// Whether there is anything to offer below the rooms: something to pause,
 /// or rooms to bring together.
-pub(super) fn has_actions(rooms: &[Room]) -> bool {
-    rooms.len() > 1 || rooms.iter().any(|room| room.transport.is_active())
+pub(super) fn has_actions(rooms: &[Room], pinned: bool) -> bool {
+    pinned || rooms.len() > 1 || rooms.iter().any(|room| room.transport.is_active())
 }
 
 impl PopoverView {
-    /// Actions on the household as a whole, and the saved scenes.
+    /// Actions on the household as a whole, the saved scenes, and what has
+    /// been pinned to play.
     pub(super) fn render_actions(
         &self,
         rooms: &[Room],
         glass: &Glass,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !has_actions(rooms) {
+        let settings = Appearance::settings(cx);
+        if !has_actions(rooms, !settings.pins.is_empty()) {
             return None;
         }
         let mut chips: Vec<AnyElement> = Vec::new();
@@ -54,7 +56,29 @@ impl PopoverView {
                     .into_any_element(),
             );
         }
-        for (index, scene) in Appearance::settings(cx).scenes.into_iter().enumerate() {
+        // Pinned things play in the room the shortcuts work on.
+        let target = self
+            .household
+            .read(cx)
+            .default_room(cx)
+            .map(|room| room.id.clone());
+        for (index, item) in settings.pins.iter().enumerate() {
+            let Some(room) = target.clone() else { break };
+            let item = item.clone();
+            chips.push(
+                glass::chip(
+                    ("pin", index),
+                    format!("▶ {}", super::shortened(&item.title)),
+                    glass,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (room, item) = (room.clone(), item.clone());
+                    this.send(Command::PlayMedia { room, item }, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        for (index, scene) in settings.scenes.into_iter().enumerate() {
             let name = scene.name.clone();
             chips.push(
                 glass::chip(("scene", index), name, glass)

@@ -137,6 +137,11 @@ replaces what the room is playing. An album or playlist is added to the room's
 queue after the current track, and playback jumps to it; what was already
 queued is kept.
 
+The pin beside an item keeps it below the room list, next to Pause all and
+your scenes, marked with a play arrow. Clicking it there plays it in the room
+your shortcuts control: the one chosen in Settings, or else the first room
+listed. Click the pin again to take it down.
+
 Sonibar cannot browse a streaming service's full catalogue. That needs the
 service's own sign-in, which speakers do not share. Save what you want as a
 Sonos favourite in the Sonos app and it will appear here.

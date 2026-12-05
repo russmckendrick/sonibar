@@ -40,6 +40,10 @@ pub struct Settings {
     /// Saved groupings, in the order they were saved.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scenes: Vec<Scene>,
+    /// Things to play kept one click away below the room list, in the order
+    /// they were pinned.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<MediaItem>,
 }
 
 /// Keyboard shortcuts that work whatever application is in front.
@@ -151,6 +155,20 @@ impl Settings {
             scene.plays = scene.plays.or(replaced.plays);
         }
         self.scenes.push(scene);
+    }
+
+    /// Whether something is pinned below the room list.
+    pub fn is_pinned(&self, item: &MediaItem) -> bool {
+        self.pins.iter().any(|pin| pin.uri == item.uri)
+    }
+
+    /// Pins something to play below the room list, or takes it down again.
+    pub fn toggle_pin(&mut self, item: &MediaItem) {
+        if self.is_pinned(item) {
+            self.pins.retain(|pin| pin.uri != item.uri);
+        } else {
+            self.pins.push(item.clone());
+        }
     }
 
     /// Sets what a saved scene starts playing, or with `None` that it leaves
@@ -391,6 +409,25 @@ mod tests {
         // No limit is not written down at all.
         settings.set_volume_limit(&speaker, 100);
         assert!(settings.volume_limits.is_empty());
+    }
+
+    #[test]
+    fn pins_are_kept_in_order_and_taken_down_again() {
+        let item = |title: &str| MediaItem {
+            title: title.into(),
+            uri: format!("x-test:{title}"),
+            ..MediaItem::default()
+        };
+        let path = scratch_file("pins");
+        let mut settings = Settings::default();
+        settings.toggle_pin(&item("Radio"));
+        settings.toggle_pin(&item("Album"));
+        assert!(settings.is_pinned(&item("Radio")));
+        settings.save(&path).expect("settings save");
+        assert_eq!(Settings::load(&path).pins, [item("Radio"), item("Album")]);
+
+        settings.toggle_pin(&item("Radio"));
+        assert_eq!(settings.pins, [item("Album")]);
     }
 
     #[test]
