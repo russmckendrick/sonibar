@@ -80,6 +80,27 @@ fn main() {
         (ThemeId::System, searching()),
         (ThemeId::System, unavailable()),
     ]);
+    // The desktops each kind of theme is hardest to read over.
+    for theme in [ThemeId::SolarizedDark, ThemeId::Nord] {
+        shots.push((
+            theme,
+            State {
+                name: "rooms-on-white",
+                desktop: Some(0xFFFFFF),
+                ..rooms()
+            },
+        ));
+    }
+    for theme in [ThemeId::CatppuccinLatte, ThemeId::GruvboxLight] {
+        shots.push((
+            theme,
+            State {
+                name: "rooms-on-black",
+                desktop: Some(0x000000),
+                ..rooms()
+            },
+        ));
+    }
 
     for (theme, state) in shots {
         let path = dir.join(format!("{}-{}.png", state.name, theme.slug()));
@@ -176,6 +197,8 @@ struct State {
     click: Option<Click>,
     /// Extra height over what the room list alone asks for.
     extra_height: f32,
+    /// A plain colour to stand in for the desktop, rather than the wallpaper.
+    desktop: Option<u32>,
 }
 
 fn render(theme: ThemeId, state: State, path: &Path) {
@@ -252,7 +275,11 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             };
             ui::open_window(options, cx, |window, cx| {
                 let popover = cx.new(|cx| PopoverView::new(household, window, cx));
-                cx.new(|_| Wallpaper { popover, dark })
+                cx.new(|_| Wallpaper {
+                    popover,
+                    dark,
+                    plain: state.desktop,
+                })
             })
         })
         .expect("a window");
@@ -309,6 +336,8 @@ fn render(theme: ThemeId, state: State, path: &Path) {
 struct Wallpaper {
     popover: Entity<PopoverView>,
     dark: bool,
+    /// One flat colour instead of the washes.
+    plain: Option<u32>,
 }
 
 impl Render for Wallpaper {
@@ -331,6 +360,10 @@ impl Render for Wallpaper {
             })
             .child(wash(0xF4729C, 0x4F7DF7, 110.0, 0.75))
             .child(wash(0xFDB85A, 0x2DD4BF, 200.0, 0.45))
+            .children(
+                self.plain
+                    .map(|colour| div().absolute().inset_0().bg(rgb(colour))),
+            )
             .child(
                 div()
                     .absolute()
@@ -609,6 +642,7 @@ fn rooms() -> State {
         rooms: sample_rooms(),
         click: None,
         extra_height: 0.0,
+        desktop: None,
     }
 }
 
@@ -646,6 +680,7 @@ fn searching() -> State {
         rooms: Vec::new(),
         click: None,
         extra_height: 0.0,
+        desktop: None,
     }
 }
 

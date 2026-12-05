@@ -69,8 +69,8 @@ impl Glass {
             _ if !blurred => (0.94, 0.6),
             Backdrop::Frosted if palette.dark => (0.72, 0.55),
             Backdrop::Frosted => (0.64, 0.6),
-            Backdrop::Clear if palette.dark => (0.48, 0.42),
-            Backdrop::Clear => (0.36, 0.46),
+            Backdrop::Clear if palette.dark => (0.56, 0.42),
+            Backdrop::Clear => (0.46, 0.46),
         };
 
         let background: Hsla = rgb(palette.background).into();
@@ -80,15 +80,24 @@ impl Glass {
         // text colours can all but vanish there, so each is strengthened
         // until it stands out from the likely result.
         let behind = blend(palette.background, TYPICAL_DESKTOP, tint_opacity);
-        let strongest = if palette.dark { 0xFFFFFF } else { 0x000000 };
-        let readable = |colour: u32, contrast: f32| legible(colour, behind, strongest, contrast);
-        let body = readable(palette.text, TEXT_CONTRAST);
-        let dim = readable(blend(palette.text, palette.background, 0.68), DIM_CONTRAST);
-        let faint = readable(
-            blend(palette.text, palette.background, 0.45),
-            FAINT_CONTRAST,
+        // The desktop is not always typical: a white window behind a dark
+        // theme, or a black one behind a light theme, is the least the tint
+        // can be relied on to hide. Text keeps a lower, second standard
+        // there, as far as the glass allows.
+        let against = blend(
+            palette.background,
+            hardest_desktop(palette.dark),
+            tint_opacity,
         );
-        let accent_text = readable(palette.accent, ACCENT_CONTRAST);
+        let strongest = if palette.dark { 0xFFFFFF } else { 0x000000 };
+        let readable = |colour: u32, weight: Weight| {
+            let usual = legible(colour, behind, strongest, weight.usual);
+            legible(usual, against, strongest, weight.hardest)
+        };
+        let body = readable(palette.text, TEXT);
+        let dim = readable(blend(palette.text, palette.background, 0.68), DIM);
+        let faint = readable(blend(palette.text, palette.background, 0.45), FAINT);
+        let accent_text = readable(palette.accent, ACCENT);
         let text: Hsla = rgb(body).into();
         let accent: Hsla = rgb(palette.accent).into();
 
@@ -119,18 +128,43 @@ impl Glass {
     }
 }
 
-/// The least contrast each weight of text is given against the glass. Body
-/// text clears the WCAG AA minimum of 4.5:1 with room to spare; the dimmer
-/// weights are for secondary and incidental text.
-const TEXT_CONTRAST: f32 = 5.2;
-const DIM_CONTRAST: f32 = 3.8;
-const FAINT_CONTRAST: f32 = 2.7;
+/// The least contrast a weight of text is given against the glass: over a
+/// typical desktop, and over the hardest one to be read on.
+#[derive(Clone, Copy)]
+struct Weight {
+    usual: f32,
+    hardest: f32,
+}
+
+/// Body text clears the WCAG AA minimum of 4.5:1 with room to spare over a
+/// typical desktop; the dimmer weights are for secondary and incidental
+/// text. Over the hardest desktop the see-through backdrops cannot reach
+/// those figures without ceasing to be see-through, so body text is held to
+/// AA's 3:1 for large text and the rest fall in behind it.
+const TEXT: Weight = Weight {
+    usual: 5.2,
+    hardest: 3.0,
+};
+const DIM: Weight = Weight {
+    usual: 3.8,
+    hardest: 2.4,
+};
+const FAINT: Weight = Weight {
+    usual: 2.7,
+    hardest: 1.9,
+};
 /// Accent-coloured text and icons mark something as on or current, so they
 /// are held to the same standard as secondary text.
-const ACCENT_CONTRAST: f32 = 3.8;
+const ACCENT: Weight = DIM;
 
 /// A mid-toned desktop, standing in for whatever is really behind the glass.
 const TYPICAL_DESKTOP: u32 = 0x6E8FB0;
+
+/// The desktop a theme's text is hardest to read over: the one nearest the
+/// colour of the text itself.
+fn hardest_desktop(dark: bool) -> u32 {
+    if dark { 0xFFFFFF } else { 0x000000 }
+}
 
 /// Lays one `0xRRGGBB` colour over another at the given opacity.
 fn blend(over: u32, under: u32, opacity: f32) -> u32 {
@@ -453,20 +487,33 @@ mod tests {
                     // What the text is actually read against: the tint over
                     // a mid-toned desktop.
                     let behind = blend(palette.background, TYPICAL_DESKTOP, glass.tint.a);
+                    // And the worst it might be read against: a window the
+                    // colour of the text showing through the tint.
+                    let against = blend(
+                        palette.background,
+                        hardest_desktop(palette.dark),
+                        glass.tint.a,
+                    );
                     let name = format!("{} on {}", theme.name(), backdrop.name());
 
-                    for (what, colour, wanted) in [
-                        ("text", glass.text, TEXT_CONTRAST),
-                        ("dim text", glass.text_dim, DIM_CONTRAST),
-                        ("faint text", glass.text_faint, FAINT_CONTRAST),
-                        ("accent text", glass.accent_text, ACCENT_CONTRAST),
+                    for (what, colour, weight) in [
+                        ("text", glass.text, TEXT),
+                        ("dim text", glass.text_dim, DIM),
+                        ("faint text", glass.text_faint, FAINT),
+                        ("accent text", glass.accent_text, ACCENT),
                     ] {
-                        let ratio = contrast(rgb_of(colour), behind);
-                        // Rounding to 8-bit colour can shave a hair off.
-                        assert!(
-                            ratio >= wanted - 0.1,
-                            "{name}: {what} is only {ratio:.2}:1, wanted {wanted}"
-                        );
+                        for (desktop, under, wanted) in [
+                            ("a typical", behind, weight.usual),
+                            ("the hardest", against, weight.hardest),
+                        ] {
+                            let ratio = contrast(rgb_of(colour), under);
+                            // Rounding to 8-bit colour can shave a hair off.
+                            assert!(
+                                ratio >= wanted - 0.1,
+                                "{name}: {what} is only {ratio:.2}:1 over {desktop} desktop, \
+                                 wanted {wanted}"
+                            );
+                        }
                     }
                     // Dimmer text must still be the dimmer of the two.
                     assert!(

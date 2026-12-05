@@ -8,7 +8,7 @@ No additions recorded yet.
 
 ## Changed
 
-No changes recorded yet.
+- The clear backdrop lets a little less of the desktop through, and text on any see-through backdrop is strengthened further when needed, so the popover stays readable over a white window in a dark theme or a black one in a light theme. Frosted and solid look as they did.
 
 ## Fixed
 
