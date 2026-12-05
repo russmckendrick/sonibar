@@ -18,7 +18,7 @@ use crate::settings::Backdrop;
 use crate::theme::{Palette, THEMES, ThemeId};
 
 /// Every custom property a theme sets, in the order they are written.
-const PROPERTIES: [&str; 19] = [
+const PROPERTIES: [&str; 20] = [
     "--bg",
     "--surface",
     "--text",
@@ -38,6 +38,7 @@ const PROPERTIES: [&str; 19] = [
     "--accent",
     "--on-accent",
     "--accent-wash",
+    "--accent-text",
 ];
 
 fn hex(colour: u32) -> String {
@@ -82,6 +83,7 @@ fn declarations(palette: Palette, backdrop: Backdrop) -> String {
         css(glass.accent),
         css(glass.on_accent),
         css(glass.accent_wash),
+        css(glass.accent_text),
     ];
     let scheme = if palette.dark { "dark" } else { "light" };
     let mut out = format!("color-scheme: {scheme};");

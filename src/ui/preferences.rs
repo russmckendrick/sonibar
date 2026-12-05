@@ -353,7 +353,7 @@ impl PopoverView {
                             .min_w_0()
                             .text_size(px(11.0))
                             .text_color(if available {
-                                glass.accent
+                                glass.accent_text
                             } else {
                                 glass.text_dim
                             })

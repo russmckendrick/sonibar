@@ -37,6 +37,10 @@ pub struct Glass {
     pub danger: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
+    /// The accent for text and icons drawn straight on the glass. A theme's
+    /// accent is chosen to be a fill, and can sit too close to the glass to
+    /// be read as a line.
+    pub accent_text: Hsla,
     /// A faint wash of the accent, for the surface of whatever is playing.
     pub accent_wash: Hsla,
 }
@@ -84,6 +88,7 @@ impl Glass {
             blend(palette.text, palette.background, 0.45),
             FAINT_CONTRAST,
         );
+        let accent_text = readable(palette.accent, ACCENT_CONTRAST);
         let text: Hsla = rgb(body).into();
         let accent: Hsla = rgb(palette.accent).into();
 
@@ -108,6 +113,7 @@ impl Glass {
             danger: rgb(if palette.dark { 0xFF8A80 } else { 0xC62828 }).into(),
             accent,
             on_accent: rgb(palette.on_accent).into(),
+            accent_text: rgb(accent_text).into(),
             accent_wash: accent.opacity(if palette.dark { 0.13 } else { 0.1 }),
         }
     }
@@ -119,6 +125,9 @@ impl Glass {
 const TEXT_CONTRAST: f32 = 5.2;
 const DIM_CONTRAST: f32 = 3.8;
 const FAINT_CONTRAST: f32 = 2.7;
+/// Accent-coloured text and icons mark something as on or current, so they
+/// are held to the same standard as secondary text.
+const ACCENT_CONTRAST: f32 = 3.8;
 
 /// A mid-toned desktop, standing in for whatever is really behind the glass.
 const TYPICAL_DESKTOP: u32 = 0x6E8FB0;
@@ -450,6 +459,7 @@ mod tests {
                         ("text", glass.text, TEXT_CONTRAST),
                         ("dim text", glass.text_dim, DIM_CONTRAST),
                         ("faint text", glass.text_faint, FAINT_CONTRAST),
+                        ("accent text", glass.accent_text, ACCENT_CONTRAST),
                     ] {
                         let ratio = contrast(rgb_of(colour), behind);
                         // Rounding to 8-bit colour can shave a hair off.

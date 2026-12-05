@@ -447,7 +447,7 @@ impl PopoverView {
                     .size(px(ART))
                     .rounded(px(9.0))
                     .bg(glass.accent.opacity(0.16))
-                    .text_color(glass.accent)
+                    .text_color(glass.accent_text)
                     .child(Icon::new(entry.icon).with_size(px(18.0)))
                     .into_any_element(),
             })

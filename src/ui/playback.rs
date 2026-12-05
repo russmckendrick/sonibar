@@ -103,7 +103,13 @@ impl PopoverView {
                 .text_color(glass.text_dim)
                 .child(model::clock(seconds))
         };
-        let lit = |on: bool| if on { glass.accent } else { glass.text_faint };
+        let lit = |on: bool| {
+            if on {
+                glass.accent_text
+            } else {
+                glass.text_faint
+            }
+        };
 
         let shuffle = glass::icon_button(
             ("shuffle", index),

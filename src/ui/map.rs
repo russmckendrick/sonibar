@@ -187,7 +187,7 @@ impl PopoverView {
         .px_3()
         .gap_1p5()
         .text_size(px(12.0))
-        .when(copied, |button| button.text_color(glass.accent))
+        .when(copied, |button| button.text_color(glass.accent_text))
         .child(
             Icon::new(if copied {
                 AppIcon::Check
@@ -420,7 +420,7 @@ impl PopoverView {
                                 .rounded_full()
                                 .bg(glass.accent.opacity(0.18))
                                 .text_size(px(10.5))
-                                .text_color(glass.accent)
+                                .text_color(glass.accent_text)
                                 .child(format!(
                                     "{} {}",
                                     if card.playing {
@@ -589,7 +589,7 @@ fn icon_with_halo(
             )
         })
         .child(speaker_icon(model, size).text_color(if playing {
-            glass.accent
+            glass.accent_text
         } else if missing {
             glass.text_faint
         } else {

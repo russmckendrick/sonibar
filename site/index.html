@@ -182,18 +182,18 @@ h1 em { font-style: normal; }
 .toggle .i { --i: url(icons/play.svg); }
 .playing .toggle .i { --i: url(icons/pause.svg); }
 .line.snug { gap: 4px; }
-.lit { color: var(--accent); }
+.lit { color: var(--accent-text); }
 .time { flex: none; width: 34px; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .time.end { text-align: right; }
 /* The household's actions, which stay put while the rooms scroll. */
 .actions { display: flex; flex: none; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 4px 12px 12px; }
 .vol { width: 20px; flex: none; text-align: right; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.grouped { background: var(--control-hover); color: var(--accent); }
+.grouped { background: var(--accent); color: var(--on-accent); }
 .dim { color: var(--text-dim); }
 
 .art { flex: none; width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
 div.art { display: grid; place-items: center; font-size: 20px; }
-div.art.note { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+div.art.note { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); }
 div.art.idle { font-size: 34px; color: var(--text-dim); }
 .titles-btn { border-radius: 10px; cursor: pointer; }
 .titles-btn:hover { background: var(--control); }
@@ -230,7 +230,7 @@ input[type="range"].quiet { --fill: var(--text-faint); }
 .pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 99px; font-size: 12px; background: var(--control); border: 1px solid var(--panel-edge); }
 .pill:hover { background: var(--control-hover); }
 .pill[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.pill.done { color: var(--accent); }
+.pill.done { color: var(--accent-text); }
 .secthead { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
 .secthead .count { padding: 0 4px; font-size: 11px; color: var(--text-faint); }
 .medialist { display: flex; flex-direction: column; overflow: hidden; }
@@ -240,7 +240,7 @@ input[type="range"].quiet { --fill: var(--text-faint); }
 .media:active { background: var(--control-hover); }
 .media .art, .media .record { width: 40px; height: 40px; }
 .media .art { border-radius: 9px; font-size: 18px; }
-.media div.art.note { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.media div.art.note { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }
 .media .t { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .media .t b, .media .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .media .t b { font-size: 13px; font-weight: 500; }

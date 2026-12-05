@@ -203,7 +203,7 @@ impl PopoverView {
                     .w(px(26.0))
                     .text_size(px(11.0))
                     .text_color(if current {
-                        glass.accent
+                        glass.accent_text
                     } else {
                         glass.text_faint
                     })
@@ -225,7 +225,11 @@ impl PopoverView {
                             .truncate()
                             .text_size(px(13.0))
                             .font_medium()
-                            .text_color(if current { glass.accent } else { glass.text })
+                            .text_color(if current {
+                                glass.accent_text
+                            } else {
+                                glass.text
+                            })
                             .child(track.title.clone()),
                     )
                     .when_some(detail, |text, detail| {

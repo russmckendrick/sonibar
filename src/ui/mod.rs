@@ -1216,7 +1216,7 @@ impl PopoverView {
         glass::icon_button(("group", index), AppIcon::Link, "Group rooms", 28.0, glass)
             .text_color(glass.text_dim)
             .when(editing || room.is_grouped(), |button| {
-                button.bg(glass.control_hover).text_color(glass.accent)
+                button.bg(glass.accent).text_color(glass.on_accent)
             })
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_editing(&id, cx)))
     }
@@ -1265,7 +1265,7 @@ impl PopoverView {
         if playing {
             tile.rounded(px(RADIUS))
                 .bg(glass.accent.opacity(0.18))
-                .text_color(glass.accent)
+                .text_color(glass.accent_text)
                 .child(Icon::new(AppIcon::Music).with_size(px(20.0)))
                 .into_any_element()
         } else {
@@ -1894,7 +1894,7 @@ fn theme_tile(
             tile.child(
                 Icon::new(AppIcon::Check)
                     .with_size(px(12.0))
-                    .text_color(glass.accent),
+                    .text_color(glass.accent_text),
             )
         })
 }
