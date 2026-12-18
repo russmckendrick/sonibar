@@ -61,17 +61,6 @@ impl Role {
         }
     }
 
-    /// A name that fits where space is tight.
-    pub fn short_name(self) -> &'static str {
-        match self {
-            Self::Left => "Left",
-            Self::Right => "Right",
-            Self::Sub => "Sub",
-            Self::SurroundLeft => "Surround L",
-            Self::SurroundRight => "Surround R",
-        }
-    }
-
     /// Reads a role from a speaker's channels in a channel map, such as
     /// `LF,LF` for the left of a stereo pair. A speaker carrying both front
     /// channels (`LF,RF`) is the whole front stage, which is not a role.
@@ -128,7 +117,29 @@ impl Battery {
     }
 }
 
+/// Mutually exclusive connections. A wired device may also report a radio
+/// frequency. Only count its active Ethernet link in the channel breakdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Channel {
+    Radio(&'static str, u32),
+    Wireless,
+    Ethernet,
+    Offline,
+}
+
 impl NetworkNode {
+    pub fn channel(&self) -> Channel {
+        if self.missing {
+            Channel::Offline
+        } else if self.wired {
+            Channel::Ethernet
+        } else if let Some((band, number)) = self.radio() {
+            Channel::Radio(band, number)
+        } else {
+            Channel::Wireless
+        }
+    }
+
     /// "Ethernet" or "Wireless".
     pub fn connection(&self) -> &'static str {
         if self.wired { "Ethernet" } else { "Wireless" }
@@ -151,6 +162,11 @@ impl NetworkNode {
     /// Wired speakers report one too: they keep a radio running to relay to
     /// wireless ones.
     pub fn band(&self) -> Option<String> {
+        self.radio()
+            .map(|(band, channel)| format!("{band} · channel {channel}"))
+    }
+
+    fn radio(&self) -> Option<(&'static str, u32)> {
         let frequency = self.frequency_mhz?;
         let (band, channel) = match frequency {
             2412..=2472 => ("2.4 GHz", (frequency - 2407) / 5),
@@ -159,7 +175,7 @@ impl NetworkNode {
             5955..=7115 => ("6 GHz", (frequency - 5950) / 5),
             _ => return None,
         };
-        Some(format!("{band} · channel {channel}"))
+        Some((band, channel))
     }
 }
 
@@ -522,6 +538,23 @@ mod tests {
         // B is the right-hand speaker of A's pair, so it follows A although
         // its own room name ("Kitchen") would sort first.
         assert_eq!(order, ["RINCON_C", "RINCON_D", "RINCON_A", "RINCON_B"]);
+    }
+
+    #[test]
+    fn channel_filter_prioritizes_offline_and_wired_over_radio() {
+        let mut device = nodes(RESPONSE).remove(0);
+        device.frequency_mhz = Some(2412);
+        device.wired = true;
+        assert_eq!(device.channel(), Channel::Ethernet);
+        device.missing = true;
+        assert_eq!(device.channel(), Channel::Offline);
+        device.missing = false;
+        device.wired = false;
+        assert_eq!(device.channel(), Channel::Radio("2.4 GHz", 1));
+        device.frequency_mhz = Some(5955);
+        assert_eq!(device.channel(), Channel::Radio("6 GHz", 1));
+        device.frequency_mhz = None;
+        assert_eq!(device.channel(), Channel::Wireless);
     }
 
     #[test]

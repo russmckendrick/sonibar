@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 428" width="740" height="428">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#130b3d"/><stop offset=".42" stop-color="#4c146e"/><stop offset=".61" stop-color="#dd328f"/><stop offset=".62" stop-color="#391067"/><stop offset="1" stop-color="#100a26"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff775"/><stop offset=".5" stop-color="#ff795b"/><stop offset="1" stop-color="#ff1ba9"/>
+    </linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ff509b"/><stop offset="1" stop-color="#ff3a9c" stop-opacity="0"/></radialGradient>
+    <pattern id="stars" width="197" height="87" patternUnits="userSpaceOnUse">
+      <path stroke="#f8c8ff" stroke-width="2" d="M5 4h2m102 29h1M48 56h2m12-48h1M116 69h2M20 22h1M174 54h2"/>
+    </pattern>
+    <clipPath id="stripes"><path d="M260 66h220v95H260zM260 164h220v13H260zM260 182h220v12H260zM260 201h220v11H260zM260 221h220v9H260zM260 240h220v7H260zM260 258h220v5H260z"/></clipPath>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h740v428H0z"/>
+  <path fill="url(#stars)" d="M0 0h740v212H0z"/>
+  <circle cx="370" cy="184" r="242" fill="url(#glow)"/>
+  <circle cx="370" cy="182" r="99" fill="url(#sun)" clip-path="url(#stripes)"/>
+  <path fill="#240d49" stroke="#f161ec" stroke-width="2" d="M-1 155l56 24 52-33 66 56 21-9 39 12 42 32 37-6 41 33h-354zM741 138l-47 41-30-18-30 37-51-24-48 44-32-12-41 29-26-8-61 37h366z"/>
+  <path stroke="#6133b6" fill="none" stroke-width="2" d="M107 146l16 56 67 62-17-62 69 62-9-59 67 59-25-27 57 27m251-90-17 42-62 48 31-46-76 46 44-58m161-45-1 63-72 40"/>
+  <path fill="#120a2e" stroke="#7352ec" stroke-width="2" d="M-1 166l72 55 65-26 74 47 37-4 62 26H-1zM741 145l-62 69-29-15-67 42-42-13-107 36h307z"/>
+  <path stroke="#b849ff" stroke-width="2" d="M0 264h740M345 264L0 290m350-26L0 325m355-61L0 401m360-137L130 428m235-164-100 164m105-164v164m5-164 100 164m-95-164 230 164M385 264l355 137m-350-137 350 61m-345-61 345 26"/>
+  <path stroke="#ff68d8" stroke-width="3" d="M0 264h740"/>
+</svg>

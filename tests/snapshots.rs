@@ -1,6 +1,6 @@
 //! Writes PNGs of the popover in every theme, and of its other pages, for visual
-//! review. One thing is asserted about the pixels: that the popover is
-//! see-through, which no other test can tell.
+//! review. Check transparency and compare frames for motion after the
+//! page entrance finishes.
 //!
 //! ```bash
 //! SONIBAR_SNAPSHOT_DIR=/tmp/sonibar-shots cargo test --features test-support --test snapshots
@@ -29,7 +29,7 @@ use sonibar::model::{
 };
 use sonibar::network::{DeviceDetails, NetworkNode, Role};
 use sonibar::queue::QueueTrack;
-use sonibar::settings::{Appearance, Backdrop, Settings};
+use sonibar::settings::{Appearance, Backdrop, Layout, Settings};
 use sonibar::sound::SoundSettings;
 use sonibar::theme::{THEMES, ThemeId};
 use sonibar::ui::{self, PopoverView};
@@ -50,8 +50,88 @@ fn main() {
     assert_see_through();
 
     // Every theme with the room list; the other pages in a couple of themes.
-    let mut shots: Vec<(ThemeId, State)> =
-        THEMES.into_iter().map(|theme| (theme, rooms())).collect();
+    let mut shots = Vec::new();
+    for layout in Layout::ALL
+        .into_iter()
+        .filter(|layout| *layout != Layout::Classic)
+    {
+        let mut idle = rooms();
+        idle.name = "idle";
+        idle.layout = layout;
+        for room in &mut idle.rooms {
+            room.transport = Transport::Stopped;
+            room.now_playing = None;
+            room.progress = None;
+            match room.id.0.as_str() {
+                "C" => room.members.push(Member::new("H", "Conservatory")),
+                "F" => room.members[0].name = "Sonos Move".into(),
+                _ => {}
+            }
+        }
+        sonibar::model::sort_rooms(&mut idle.rooms);
+        for (r, volume) in idle.rooms.iter_mut().zip([27, 26, 30, 33, 31]) {
+            r.volume = volume;
+        }
+        shots.push((ThemeId::System, idle));
+        for (name, click) in [
+            ("network", Click::Network),
+            ("network-rooms", Click::RoomIndex),
+            ("network-channels", Click::Channels),
+            ("network-details", Click::Node("E")),
+            ("speaker", Click::MapNode("E-part")),
+            ("settings", Click::Settings),
+            ("media", Click::Media),
+            ("queue", Click::Queue),
+            ("sound", Click::Sound),
+            ("alarms", Click::Alarms),
+        ] {
+            shots.push((
+                ThemeId::System,
+                State {
+                    layout,
+                    name,
+                    click: Some(click),
+                    ..rooms()
+                },
+            ));
+        }
+        let mut state = rooms();
+        state.layout = layout;
+        state.name = layout.slug();
+        state.rooms.retain(|r| r.id.0 != "B");
+        state.rooms.swap(0, 1);
+        state.rooms[0].now_playing = Some(NowPlaying {
+            title: "Apricots".into(),
+            subtitle: Some("Bicep · Isles".into()),
+            source: Source::Track,
+        });
+        state.rooms[1].transport = Transport::Paused;
+        if layout == Layout::BlueHour {
+            for (name, elapsed) in [("gold", 0), ("violet", 214)] {
+                let mut sample = state.rooms.clone();
+                sample[0].progress.as_mut().expect("track").elapsed = elapsed;
+                shots.push((
+                    ThemeId::System,
+                    State {
+                        name,
+                        layout,
+                        rooms: sample,
+                        ..rooms()
+                    },
+                ));
+            }
+        }
+        shots.push((ThemeId::CatppuccinMocha, state));
+        shots.push((
+            ThemeId::System,
+            State {
+                layout,
+                name: layout.slug(),
+                ..rooms()
+            },
+        ));
+    }
+    shots.extend(THEMES.into_iter().map(|theme| (theme, rooms())));
     for theme in [ThemeId::System, ThemeId::CatppuccinMocha] {
         shots.extend([
             (theme, grouping()),
@@ -75,6 +155,8 @@ fn main() {
             ),
             (theme, page("media", Click::Media)),
             (theme, page("network", Click::Network)),
+            (theme, page("network-rooms", Click::RoomIndex)),
+            (theme, page("network-channels", Click::Channels)),
             (theme, page("network-details", Click::Node("E"))),
             (theme, page("speaker", Click::MapNode("E-part"))),
             (theme, page("room", Click::MapNode("C"))),
@@ -113,7 +195,12 @@ fn main() {
     }
 
     for (theme, state) in shots {
-        let path = dir.join(format!("{}-{}.png", state.name, theme.slug()));
+        let prefix = if state.layout == Layout::Classic || state.name == state.layout.slug() {
+            String::new()
+        } else {
+            format!("{}-", state.layout.slug())
+        };
+        let path = dir.join(format!("{prefix}{}-{}.png", state.name, theme.slug()));
         render(theme, state, &path);
         println!("snapshots: wrote {}", path.display());
     }
@@ -129,6 +216,8 @@ enum Click {
     ScenePlays,
     Media,
     Network,
+    RoomIndex,
+    Channels,
     /// The network page's list, with this speaker's details opened.
     Node(&'static str),
     /// The page of the speaker with this box on the network map.
@@ -207,6 +296,7 @@ fn assert_see_through() {
 }
 
 struct State {
+    layout: Layout,
     name: &'static str,
     connection: Connection,
     rooms: Vec<Room>,
@@ -226,21 +316,23 @@ fn render(theme: ThemeId, state: State, path: &Path) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         let mut settings = Settings::new(theme, Backdrop::Clear);
-        settings.save_scene(Scene {
-            name: "Downstairs".into(),
-            rooms: vec![SceneRoom {
-                id: "C".into(),
-                volume: 30,
-            }],
-            plays: sample_library().favourites.first().cloned(),
-        });
-        settings.set_volume_limit(&SpeakerId("E".into()), 70);
-        settings.toggle_pin(&sample_library().radio[0]);
+        settings.layout = state.layout;
+        if state.layout == Layout::Classic {
+            settings.save_scene(Scene {
+                name: "Downstairs".into(),
+                rooms: vec![SceneRoom {
+                    id: "C".into(),
+                    volume: 30,
+                }],
+                plays: sample_library().favourites.first().cloned(),
+            });
+            settings.set_volume_limit(&SpeakerId("E".into()), 70);
+            settings.toggle_pin(&sample_library().radio[0]);
+        }
         // No path: snapshots must not touch the user's settings.
         Appearance::install(settings, None, cx);
     });
 
-    let settle = matches!(state.click, Some(Click::Network | Click::MapNode(_)));
     let (window, _) = cx
         .update(|cx| {
             let (household, _log) = Household::fixture(state.connection, state.rooms, cx);
@@ -303,6 +395,16 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         .expect("a window");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        if state.layout != Layout::Classic {
+            let target = match state.click {
+                Some(Click::Queue) => Some(2usize),
+                Some(Click::Sound) => Some(1usize),
+                _ => None,
+            };
+            if let Some(index) = target {
+                window.click(("room", index), cx);
+            }
+        }
         match state.click {
             Some(Click::Group(index)) => window.click(("group", index), cx),
             Some(Click::Room(index)) => window.click(("room", index), cx),
@@ -313,13 +415,24 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             }
             Some(Click::Media) => window.click("media", cx),
             Some(Click::Network) => window.click("network", cx),
+            Some(Click::RoomIndex) => {
+                window.click("network", cx);
+                window.click("network-view-rooms", cx);
+            }
+            Some(Click::Channels) => {
+                window.click("network", cx);
+                window.click("network-view-channels", cx);
+                window.click(("network-channel", 1usize), cx);
+            }
             Some(Click::Node(id)) => {
                 window.click("network", cx);
-                window.click("network-view-list", cx);
+                window.click("network-view-channels", cx);
                 window.click(format!("node-{id}"), cx);
             }
             Some(Click::MapNode(id)) => {
                 window.click("network", cx);
+                let owner = id.strip_suffix("-part").unwrap_or(id);
+                window.click(format!("orbit-{owner}"), cx);
                 window.click(format!("map-node-{id}"), cx);
             }
             // Rooms are listed with whatever is playing first.
@@ -348,20 +461,52 @@ fn render(theme: ThemeId, state: State, path: &Path) {
             }
             None => {}
         }
+        // The headless platform resizes its target without sending the
+        // native bounds event. Lay out the page at its new height too.
+        if window.viewport_size() != window.bounds().size {
+            window.bounds_changed(cx);
+        }
         window.render_frame(cx);
     })
     .expect("the window is open");
-    if settle {
-        // The map draws itself in over real time; let it finish.
-        std::thread::sleep(std::time::Duration::from_millis(1400));
+    // GPUI animations use the test clock.
+    cx.advance_clock(std::time::Duration::from_millis(250));
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .expect("the window is open");
+
+    let frame = cx
+        .capture_screenshot(window)
+        .expect("offscreen rendering is available");
+    frame.save(path).expect("the snapshot can be written");
+
+    // Compare two frames after the entrance has settled. The fixtures here
+    // have no live speaker events or artwork downloads to cause a redraw.
+    let sunset = state.layout == Layout::Afterglow && state.name == "idle";
+    if sunset
+        || (theme == ThemeId::CatppuccinMocha
+            && (state.name == state.layout.slug() || state.name == "rooms"))
+    {
+        cx.advance_clock(std::time::Duration::from_millis(173));
         cx.update_window(window, |_, window, cx| window.render_frame(cx))
             .expect("the window is open");
+        let next = cx
+            .capture_screenshot(window)
+            .expect("second playback frame");
+        if sunset {
+            // Check the sky itself, above any scrolling room names.
+            let sky = frame.height() as usize / 4 * frame.width() as usize * 4;
+            assert!(
+                frame.as_raw()[..sky] != next.as_raw()[..sky],
+                "the idle sky should move"
+            );
+        } else {
+            assert!(
+                frame != next,
+                "{} should animate during playback",
+                state.layout.name()
+            );
+        }
     }
-
-    cx.capture_screenshot(window)
-        .expect("offscreen rendering is available")
-        .save(path)
-        .expect("the snapshot can be written");
 }
 
 /// A soft, colourful stand-in for a blurred desktop, with the popover on it.
@@ -613,6 +758,15 @@ fn sample_network() -> Vec<NetworkNode> {
             airplay: true,
         };
     let mut nodes = vec![
+        NetworkNode {
+            role: Some(Role::Left),
+            ..node("H", "Conservatory", "Sonos Play:1", 41, false, 2462, false)
+        },
+        NetworkNode {
+            bonded_to: Some(SpeakerId("H".into())),
+            role: Some(Role::Right),
+            ..node("H2", "Conservatory", "Sonos Play:1", 42, false, 2462, true)
+        },
         node("A", "Bathroom", "Sonos One", 21, false, 2437, false),
         node("B", "Bedroom", "Sonos Era 100", 22, false, 2437, false),
         NetworkNode {
@@ -669,6 +823,7 @@ fn sample_network() -> Vec<NetworkNode> {
 
 fn rooms() -> State {
     State {
+        layout: Layout::Classic,
         name: "rooms",
         connection: Connection::Connected,
         rooms: sample_rooms(),
@@ -707,6 +862,7 @@ fn page(name: &'static str, click: Click) -> State {
 
 fn searching() -> State {
     State {
+        layout: Layout::Classic,
         name: "searching",
         connection: Connection::Searching,
         rooms: Vec::new(),

@@ -14,6 +14,44 @@ the [default room](#shortcuts) up and down.
 The popover opens on your rooms. Each entry is one room, or one group of rooms
 playing in sync.
 
+### App styles
+
+Choose a thumbnail in **Settings → App style**. The style applies straight
+away to every page, including the network map, speaker details and Settings.
+Sonibar remembers your choice.
+
+- **Classic** opens full controls for every playing room. It's the default.
+- **Afterglow** puts the cover behind the toolbar from edge to edge.
+  When there's no artwork, birds glide over the lake, sunlight ripples on
+  the water and shooting stars cross the sky, even when the room is idle.
+  A soft glow pulses around the pause button during playback.
+- **Tape Deck** puts the track on a cassette label. The reels turn while
+  the room plays. Drag the volume dial up or down to adjust the level.
+- **Skin ’98** is inspired by Winamp, with a green track display, elapsed
+  time, animated bars and numbered room rows.
+- **Synthwave** has a striped sun, glowing controls and a neon grid that
+  moves towards you while the room plays.
+- **Blue Hour** shifts from gold to violet as the track advances. Seeking
+  changes the colour of the overlapping curves and the sun. Streams with no
+  duration keep a twilight palette.
+- **Aurora** has moving ribbons of mint and violet light over fine waves.
+
+**Choose music** opens Media for the selected idle room in Afterglow,
+Blue Hour, Aurora and Synthwave.
+
+The six alternatives show one room's full controls at a time. Click a
+room's name below the player or use the up and down arrow keys to choose it.
+Click a group name **on the main display** to see its individual speakers.
+The other rooms keep their own playback, volume and grouping controls.
+The bouncing bars indicate playback. The speakers provide
+playback position and status, but no audio samples.
+
+The colour theme sets Classic's palette. The other styles keep their
+own display colours and use the theme to tint the glass throughout the app.
+Pages fade in as you navigate.
+
+### Classic
+
 - **Whatever is playing is listed first**, as a full card: artwork, what is
   playing, previous / play-pause / next, a volume slider and a mute button. A
   long title scrolls.
@@ -47,16 +85,16 @@ With the popover open:
 
 | Key | Does |
 | --- | --- |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rooms; the chosen one is outlined |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rooms. Classic outlines the chosen room, and the other layouts show it on the main display |
 | <kbd>Space</kbd> | Play or pause |
 | <kbd>←</kbd> <kbd>→</kbd> | Volume down and up |
 | <kbd>M</kbd> | Mute or unmute |
 | <kbd>N</kbd> <kbd>P</kbd> | Next and previous track |
-| <kbd>Enter</kbd> | Open or close the room's controls |
+| <kbd>Enter</kbd> | Show or hide a group's speakers, or expand or collapse an idle room in Classic |
 | <kbd>Esc</kbd> | Back, then close |
 
-Until you move with the arrows, the keys act on the first room listed, which
-is whatever is playing.
+The keys start on the first room listed. In the single-room players, clicking
+a room's name also moves the keyboard controls to that room.
 
 ## Groups
 
@@ -153,32 +191,33 @@ Sonos favourite in the Sonos app and it will appear here.
 
 ## Network
 
-Network opens on a **map** of your system.
+Network opens in **Orbit**. Switch views with the buttons below the title.
 
-- Each room is a card, joined to your network by a solid line if it has an
-  Ethernet link, or a dashed one if it is wireless.
-- A room made of several speakers shows them inside its card: the left and
-  right of a stereo pair side by side, likewise a pair of surrounds, with a
-  soundbar above and a subwoofer beneath.
-- A speaker the room is set up with but which is not answering is drawn as a
-  dashed outline marked *Not on the network*.
-- Rooms playing together carry a tag saying so, and pulses run along the links
-  to whatever is playing.
+- **Orbit** shows up to eight rooms or pieces of network equipment around
+  the hub. Use the arrows below the map for more. Solid lines mean
+  Ethernet and dashed lines mean Wi-Fi. Highlighted lines show grouped
+  rooms, and pulses travel towards rooms that are playing.
+  Select a room to see its speakers below the map. Click the room heading
+  for all their details or a single speaker for just that device.
+- **Room index** puts rooms playing together next to one another, with a
+  separate section for each group. Click a room to open its details.
+- **Channels** counts devices on each Wi-Fi channel and band. Ethernet,
+  wireless devices with no known channel and offline speakers have their
+  own columns. Pick a column to see those devices. Click a device to expand
+  its details, or **Show all** to clear the filter.
 
-Click a speaker to open a page of its own: how it is connected, its IP and MAC
-addresses, model and serial numbers, software version, battery level for
-portable speakers, and more. Click a room's name to see every speaker in that
-room on one page.
+A stereo pair, surrounds and subwoofers belong to their room in Orbit and
+Room index. Channels counts each device separately. A wired device that
+also reports a radio frequency counts once under Ethernet.
 
-**Copy as Mermaid** puts the same diagram on the clipboard as
-[Mermaid](https://mermaid.js.org) text, ready to paste into Obsidian, GitHub or
-anything else that draws Mermaid.
+Speaker details include IP and MAC addresses, model and serial numbers,
+software version and battery level for portable speakers, where available.
+Back returns to the view you were using. The copy button in the header
+copies the whole system as [Mermaid](https://mermaid.js.org) text, even
+when Channels is filtered.
 
-Switch to **List** for the same speakers as a plain list; click one to expand
-its details in place.
-
-The map shows what your system reports. It does not show which wireless speaker
-relays through which, because speakers do not say.
+The map shows the connections your system reports. Speakers do not report
+which wireless speaker relays through which.
 
 ## Alarms
 
@@ -194,6 +233,10 @@ What an alarm plays is still chosen in the Sonos app. An alarm added here
 plays the Sonos chime, and one changed here keeps what it played.
 
 ## Settings
+
+**App style.** Switch between the [seven styles](#app-styles).
+The values in the settings file are `classic`, `afterglow`, `tape-deck`,
+`skin-98`, `synthwave`, `blue-hour` and `aurora`.
 
 **Theme.** A neutral *System* theme follows your operating system's light or
 dark mode. The other eleven come from code editors: Catppuccin (Latte, Mocha),
@@ -265,6 +308,7 @@ Your choices are saved to `config.toml`:
 
 ```toml
 theme = "tokyo-night"
+layout = "afterglow"
 backdrop = "clear"
 start_at_login = true
 notifications = false

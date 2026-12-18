@@ -142,7 +142,7 @@ impl PopoverView {
             .h(px(34.0))
             .pl_3()
             .pr_1()
-            .rounded(px(11.0))
+            .rounded(glass.radius(11.0))
             .border_1()
             .border_color(glass.panel_edge)
             .bg(glass.control)
@@ -429,7 +429,7 @@ impl PopoverView {
                 Some(image) => img(image)
                     .flex_none()
                     .size(px(ART))
-                    .rounded(px(9.0))
+                    .rounded(glass.radius(9.0))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
                 None if line_in => record(ART, false, glass).into_any_element(),
@@ -442,7 +442,7 @@ impl PopoverView {
                     .items_center()
                     .justify_center()
                     .size(px(ART))
-                    .rounded(px(9.0))
+                    .rounded(glass.radius(9.0))
                     .bg(glass.accent.opacity(0.16))
                     .text_color(glass.accent_text)
                     .child(Icon::new(entry.icon).with_size(px(18.0)))

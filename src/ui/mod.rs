@@ -1,5 +1,6 @@
 //! The popover's contents: the list of rooms, and the settings page.
 
+mod afterglow;
 mod alarms;
 mod glass;
 mod map;
@@ -7,6 +8,7 @@ mod marquee;
 mod media;
 mod network;
 mod playback;
+mod player;
 mod preferences;
 mod queue;
 pub mod site;
@@ -35,7 +37,7 @@ use self::marquee::Marquee;
 use crate::assets::{AppIcon, SpeakerIcon};
 use crate::household::Household;
 use crate::model::{Connection, Member, Room, Scene, Source, SpeakerId, Transport};
-use crate::settings::{Appearance, Backdrop, system_is_dark};
+use crate::settings::{Appearance, Backdrop, Layout, system_is_dark};
 use crate::sonos::Command;
 use crate::theme::{THEMES, ThemeId};
 use crate::update::UpdateCheck;
@@ -72,6 +74,10 @@ pub fn preferred_height(household: &Household, cx: &App) -> f32 {
     if rooms.is_empty() {
         return 320.0;
     }
+    let settings = Appearance::settings(cx);
+    if settings.layout != Layout::Classic {
+        return player::height(&settings, rooms);
+    }
     let cards: f32 = rooms
         .iter()
         .map(|room| {
@@ -85,7 +91,7 @@ pub fn preferred_height(household: &Household, cx: &App) -> f32 {
             card + GAP
         })
         .sum();
-    let pinned = !Appearance::settings(cx).pins.is_empty();
+    let pinned = !settings.pins.is_empty();
     let below = if playback::has_actions(rooms, pinned) {
         ACTIONS
     } else {
@@ -140,6 +146,8 @@ pub fn window_background(cx: &App) -> WindowBackgroundAppearance {
 /// The least height the pages other than the room list are given, since
 /// their length has nothing to do with the number of rooms.
 const PAGE_HEIGHT: f32 = 520.0;
+/// Enough space for Orbit and the four members of a home theatre.
+const NETWORK_HEIGHT: f32 = 640.;
 
 /// One revolution of a 33⅓ rpm record.
 const RECORD_REVOLUTION: Duration = Duration::from_millis(1800);
@@ -164,11 +172,12 @@ enum Page {
     Settings,
 }
 
-/// The two ways the network page can show the household.
+/// Network opens on Orbit. Returning from a device preserves the selection.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NetworkView {
-    Map,
-    List,
+    Orbit,
+    Rooms,
+    Channels,
 }
 
 impl Page {
@@ -211,8 +220,9 @@ pub struct PopoverView {
     speaker_sliders: HashMap<SpeakerId, VolumeSlider>,
     /// A slider for each room's place in its track, where it has one.
     progress_sliders: HashMap<SpeakerId, VolumeSlider>,
-    /// The room the arrow keys have moved to.
+    /// The room selected by the arrow keys or a player’s room list.
     cursor: Option<SpeakerId>,
+    rooms_scroll: gpui_kit::ScrollHandle,
     /// The room whose queue is open.
     queue_room: Option<SpeakerId>,
     /// The speaker whose sound settings are open, and their sliders.
@@ -246,10 +256,9 @@ pub struct PopoverView {
     target: Option<SpeakerId>,
     /// Speakers whose details are open on the network page.
     inspecting: HashSet<SpeakerId>,
-    /// Whether the network page shows the map or the list.
     network_view: NetworkView,
-    /// When the map was last brought up, which its entrance is timed from.
-    map_opened: Instant,
+    orbit_room: Option<SpeakerId>,
+    channel: Option<crate::network::Channel>,
     /// The speaker whose page is open, or the room's own speaker when the
     /// page is about a whole room.
     selected_node: Option<SpeakerId>,
@@ -373,6 +382,7 @@ impl PopoverView {
             speaker_sliders: HashMap::new(),
             progress_sliders: HashMap::new(),
             cursor: None,
+            rooms_scroll: gpui_kit::ScrollHandle::new(),
             queue_room: None,
             sound: None,
             browse_path: Vec::new(),
@@ -389,8 +399,9 @@ impl PopoverView {
             shortcut_choosing: None,
             target: None,
             inspecting: HashSet::new(),
-            network_view: NetworkView::Map,
-            map_opened: Instant::now(),
+            network_view: NetworkView::Orbit,
+            orbit_room: None,
+            channel: None,
             selected_node: None,
             whole_room: false,
             copied_at: None,
@@ -429,8 +440,7 @@ impl PopoverView {
             Page::Network if self.page == Page::Speaker => {}
             Page::Network => {
                 self.send(Command::LoadNetwork, cx);
-                // The map draws itself in afresh each time it is opened.
-                self.map_opened = Instant::now();
+                self.network_view = NetworkView::Orbit;
             }
             Page::Rooms
             | Page::Browse
@@ -446,13 +456,12 @@ impl PopoverView {
             let rooms = preferred_height(self.household.read(cx), cx);
             match page {
                 Page::Rooms => rooms,
+                Page::Network | Page::Speaker => rooms.max(NETWORK_HEIGHT),
                 Page::Media
                 | Page::Browse
                 | Page::Queue
                 | Page::Sound
                 | Page::Alarms
-                | Page::Network
-                | Page::Speaker
                 | Page::Settings => rooms.max(PAGE_HEIGHT),
             }
         };
@@ -547,6 +556,10 @@ impl PopoverView {
     }
 
     fn toggle_editing(&mut self, room: &SpeakerId, cx: &mut Context<Self>) {
+        if Appearance::layout(cx) != Layout::Classic {
+            self.cursor = Some(room.clone());
+            self.rooms_scroll.set_offset(Default::default());
+        }
         self.editing = (self.editing.as_ref() != Some(room)).then(|| room.clone());
         cx.notify();
     }
@@ -691,11 +704,14 @@ impl PopoverView {
     }
 
     fn render_header(&self, glass: &Glass, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = glass.layout;
+        let styled = layout != Layout::Classic;
         let row = h_flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .h(px(66.0))
+            .gap_3()
+            .h(px(if styled { 56. } else { 66. }))
             .pl_4()
             .pr_3();
 
@@ -717,17 +733,28 @@ impl PopoverView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(15.0))
+                                .text_size(px(if styled { 17. } else { 15. }))
                                 .font_semibold()
+                                .when(styled, |title| title.font_bold())
                                 .text_color(glass.text)
+                                .when(layout == Layout::Skin98, |label| {
+                                    label.text_color(glass.accent_text).bg(glass.panel).px_2()
+                                })
+                                .when(layout == Layout::TapeDeck, |label| {
+                                    label.font_family(player::mono())
+                                })
                                 .child(self.page_title(cx)),
-                        ),
+                        )
+                        .when(styled, |row| row.child(player::trim(glass))),
                 )
                 .when(self.page == Page::Queue, |row| {
                     row.children(self.render_queue_actions(glass, cx))
                 })
                 .when(self.page == Page::Network, |row| {
-                    row.child(
+                    row.when(!self.household.read(cx).network().is_empty(), |row| {
+                        row.child(self.render_copy_button(glass, cx))
+                    })
+                    .child(
                         glass::icon_button(
                             "rediscover",
                             AppIcon::Refresh,
@@ -767,6 +794,7 @@ impl PopoverView {
         row.child(
             h_flex()
                 .gap_3()
+                .when(styled, |row| row.gap_2())
                 .items_center()
                 .child(
                     div()
@@ -778,25 +806,44 @@ impl PopoverView {
                         .rounded(px(9.0))
                         .bg(glass.accent)
                         .text_color(glass.on_accent)
-                        .child(Icon::new(AppIcon::Mark).with_size(px(19.0))),
+                        .when(layout != Layout::Classic, |mark| {
+                            mark.bg(transparent_black())
+                                .text_color(if layout == Layout::Afterglow {
+                                    glass.text
+                                } else {
+                                    glass.accent
+                                })
+                                .size(px(24.))
+                        })
+                        .child(
+                            Icon::new(AppIcon::Mark).with_size(px(if layout == Layout::Classic {
+                                19.
+                            } else {
+                                24.
+                            })),
+                        ),
                 )
                 .child(
                     v_flex()
                         .child(
                             div()
-                                .text_size(px(15.0))
+                                .text_size(px(if styled { 17. } else { 15. }))
                                 .font_semibold()
+                                .when(styled, |title| title.font_bold())
                                 .text_color(glass.text)
                                 .child("Sonibar"),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(glass.text_dim)
-                                .child(status),
-                        ),
+                        .when(!styled || rooms.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(glass.text_dim)
+                                    .child(status),
+                            )
+                        }),
                 ),
         )
+        .when(styled, |row| row.child(player::trim(glass)))
         .child(
             h_flex()
                 .gap_0p5()
@@ -872,26 +919,30 @@ impl PopoverView {
             )
             .into_any_element(),
             Connection::Connected => {
-                let cards: Vec<AnyElement> = rooms
-                    .iter()
-                    .enumerate()
-                    .map(|(index, room)| {
-                        if self.is_full(room) {
-                            self.render_card(index, room, &speakers, glass, cx)
-                        } else {
-                            self.render_row(index, room, glass, cx)
-                        }
-                    })
-                    .collect();
+                let layout = Appearance::layout(cx);
+                let cards: Vec<AnyElement> = if layout != Layout::Classic {
+                    self.render_player(layout, &rooms, &speakers, glass, cx)
+                } else {
+                    rooms
+                        .iter()
+                        .enumerate()
+                        .map(|(index, room)| {
+                            if self.is_full(room) {
+                                self.render_card(index, room, &speakers, glass, cx)
+                            } else {
+                                self.render_row(index, room, glass, cx)
+                            }
+                        })
+                        .collect()
+                };
 
                 let list = v_flex()
                     .id("rooms")
+                    .track_scroll(&self.rooms_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap_2()
-                    .px_3()
-                    .pb_2()
+                    .when(layout == Layout::Classic, |list| list.gap_2().px_3().pb_2())
                     .when_some(notice, |list, notice| {
                         list.child(
                             div()
@@ -915,7 +966,7 @@ impl PopoverView {
         }
     }
 
-    /// An idle room: one line with its name, volume, and a way to start it.
+    /// A compact room row with its own playback, volume and grouping controls.
     fn render_row(
         &self,
         index: usize,
@@ -925,15 +976,25 @@ impl PopoverView {
     ) -> AnyElement {
         let id = room.id.clone();
         let hover = glass.control;
+        let layout = Appearance::layout(cx);
+        let playing = room.transport.is_active();
 
-        glass::panel(glass)
-            .flex()
+        let row = if layout == Layout::Classic {
+            glass::panel(glass).gap_2().h(px(52.)).pl_1().pr_2()
+        } else {
+            div()
+                .h(px(52.))
+                .gap_1p5()
+                .pl_3()
+                .pr_3()
+                .border_t_1()
+                .border_color(glass.divider)
+                .when(layout == Layout::Skin98, |row| row.bg(glass.panel))
+                .when(playing, |row| row.bg(glass.accent_wash))
+        };
+        row.flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .h(px(52.0))
-            .pl_1()
-            .pr_2()
             .when(self.cursor.as_ref() == Some(&room.id), |row| {
                 row.border_color(glass.accent)
             })
@@ -950,14 +1011,35 @@ impl PopoverView {
                     .gap_2()
                     .h(px(42.0))
                     .px_2()
+                    .when(layout != Layout::Classic, |row| row.gap_1().px_1())
                     .rounded(px(10.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener({
                         let id = id.clone();
-                        move |this, _, _, cx| this.toggle_expanded(&id, cx)
+                        move |this, _, _, cx| {
+                            if layout == Layout::Classic {
+                                this.toggle_expanded(&id, cx);
+                            } else {
+                                this.select_player_room(&id, cx);
+                            }
+                        }
                     }))
-                    .child(speaker_icon(&room.members[0].model, 24.0).text_color(glass.text_dim))
+                    .map(|row| {
+                        if layout == Layout::Skin98 {
+                            row.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(glass.accent)
+                                    .child(format!("{:02}", index + 1)),
+                            )
+                        } else {
+                            row.child(
+                                speaker_icon(&room.members[0].model, 24.0)
+                                    .text_color(glass.text_dim),
+                            )
+                        }
+                    })
                     .child(
                         v_flex()
                             .flex_1()
@@ -967,7 +1049,11 @@ impl PopoverView {
                                     .truncate()
                                     .text_size(px(13.0))
                                     .font_medium()
-                                    .text_color(glass.text)
+                                    .text_color(if layout == Layout::Skin98 {
+                                        Glass::display(crate::theme::PHOSPHOR).text
+                                    } else {
+                                        glass.text
+                                    })
                                     .child(room.display_name()),
                             )
                             .when_some(subtitle(room), |name, subtitle| {
@@ -980,15 +1066,52 @@ impl PopoverView {
                     ),
             )
             .when_some(self.sliders.get(&room.id), |row, slider| {
-                row.child(volume_slider(slider, room, glass).w(px(92.0)).flex_none())
+                row.child(if layout == Layout::Classic {
+                    volume_slider(slider, room, glass)
+                        .w(px(92.))
+                        .flex_none()
+                        .into_any_element()
+                } else {
+                    player::strip(
+                        slider,
+                        format!("{} volume", room.display_name()),
+                        glass,
+                        room.muted,
+                        false,
+                        cx,
+                    )
+                    .w(px(74.))
+                    .flex_none()
+                    .into_any_element()
+                })
+                .when(layout != Layout::Classic, |row| {
+                    row.child(
+                        div()
+                            .w(px(20.))
+                            .text_right()
+                            .text_size(px(11.))
+                            .text_color(glass.text_dim)
+                            .child(room.volume.to_string()),
+                    )
+                })
             })
             .child(
-                glass::icon_button(("toggle", index), AppIcon::Play, "Play", 30.0, glass)
-                    .bg(glass.control)
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| this.send(Command::TogglePlayback(id.clone()), cx)
-                    })),
+                if playing {
+                    glass::filled_icon_button(
+                        ("toggle", index),
+                        AppIcon::Pause,
+                        "Pause",
+                        30.0,
+                        glass,
+                    )
+                } else {
+                    glass::icon_button(("toggle", index), AppIcon::Play, "Play", 30.0, glass)
+                        .bg(glass.control)
+                }
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, _, cx| this.send(Command::TogglePlayback(id.clone()), cx)
+                })),
             )
             .child(self.render_group_button(index, room, glass, cx))
             .into_any_element()
@@ -1058,7 +1181,15 @@ impl PopoverView {
                                     .text_size(px(14.0))
                                     .font_semibold()
                                     .text_color(glass.text)
-                                    .child(room.display_name()),
+                                    .child(
+                                        h_flex()
+                                            .gap_1()
+                                            .items_center()
+                                            .when(playing, |line| {
+                                                line.child(player::levels(index, glass.accent_text))
+                                            })
+                                            .child(div().truncate().child(room.display_name())),
+                                    ),
                             )
                             .child(
                                 // Scrolls when the track and group names
@@ -1074,33 +1205,74 @@ impl PopoverView {
                     .child(self.render_transport(index, room, glass, cx)),
             )
             .children(self.render_progress(index, room, glass, cx))
+            .child(self.volume_controls(index, room, glass, cx))
+            .when(members_open && room.is_grouped(), |card| {
+                card.child(self.render_group_members(room, glass, cx))
+            })
+            .when(editing, |card| {
+                card.child(self.render_group_editor(index, room, speakers, glass, cx))
+            })
+            .into_any_element()
+    }
+
+    fn volume_controls(
+        &self,
+        index: usize,
+        room: &Room,
+        glass: &Glass,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let id = room.id.clone();
+        let layout = Appearance::layout(cx);
+        h_flex()
+            .items_center()
+            .gap_1()
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        glass::icon_button(
-                            ("mute", index),
-                            if room.muted {
-                                AppIcon::VolumeMuted
-                            } else {
-                                AppIcon::Volume
-                            },
-                            if room.muted { "Unmute" } else { "Mute" },
-                            28.0,
-                            glass,
-                        )
-                        .when(room.muted, |button| button.text_color(glass.text_faint))
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            let muted = !room.muted;
-                            move |this, _, _, cx| {
-                                this.send(Command::SetMuted(id.clone(), muted), cx);
-                            }
-                        })),
+                glass::icon_button(
+                    ("mute", index),
+                    if room.muted {
+                        AppIcon::VolumeMuted
+                    } else {
+                        AppIcon::Volume
+                    },
+                    if room.muted { "Unmute" } else { "Mute" },
+                    28.0,
+                    glass,
+                )
+                .when(room.muted, |button| button.text_color(glass.text_faint))
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    let muted = !room.muted;
+                    move |this, _, _, cx| {
+                        this.send(Command::SetMuted(id.clone(), muted), cx);
+                    }
+                })),
+            )
+            .map(|row| {
+                if layout == Layout::TapeDeck {
+                    row.child(
+                        h_flex()
+                            .flex_1()
+                            .justify_center()
+                            .child(self.render_transport(index, room, glass, cx)),
                     )
-                    .when_some(self.sliders.get(&room.id), |row, slider| {
-                        row.child(volume_slider(slider, room, glass).flex_1())
+                } else {
+                    row.when_some(self.sliders.get(&room.id), |row, slider| {
+                        if layout == Layout::Classic {
+                            row.child(volume_slider(slider, room, glass).flex_1())
+                        } else {
+                            row.child(
+                                player::strip(
+                                    slider,
+                                    format!("{} volume", room.display_name()),
+                                    glass,
+                                    room.muted,
+                                    false,
+                                    cx,
+                                )
+                                .flex_1(),
+                            )
+                        }
                     })
                     .child(
                         div()
@@ -1111,31 +1283,25 @@ impl PopoverView {
                             .text_color(glass.text_dim)
                             .child(room.volume.to_string()),
                     )
-                    .child(
-                        glass::icon_button(("queue", index), AppIcon::Queue, "Queue", 28.0, glass)
-                            .text_color(glass.text_dim)
-                            .on_click(cx.listener({
-                                let id = id.clone();
-                                move |this, _, window, cx| this.open_queue(&id, window, cx)
-                            })),
-                    )
-                    .child(
-                        glass::icon_button(("sound", index), AppIcon::Sound, "Sound", 28.0, glass)
-                            .text_color(glass.text_dim)
-                            .on_click(cx.listener({
-                                let id = id.clone();
-                                move |this, _, window, cx| this.open_sound(&id, window, cx)
-                            })),
-                    )
-                    .child(self.render_group_button(index, room, glass, cx)),
+                }
+            })
+            .child(
+                glass::icon_button(("queue", index), AppIcon::Queue, "Queue", 28.0, glass)
+                    .text_color(glass.text_dim)
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |this, _, window, cx| this.open_queue(&id, window, cx)
+                    })),
             )
-            .when(members_open && room.is_grouped(), |card| {
-                card.child(self.render_group_members(room, glass, cx))
-            })
-            .when(editing, |card| {
-                card.child(self.render_group_editor(index, room, speakers, glass, cx))
-            })
-            .into_any_element()
+            .child(
+                glass::icon_button(("sound", index), AppIcon::Sound, "Sound", 28.0, glass)
+                    .text_color(glass.text_dim)
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |this, _, window, cx| this.open_sound(&id, window, cx)
+                    })),
+            )
+            .child(self.render_group_button(index, room, glass, cx))
     }
 
     /// The speakers in a group, each with a volume of its own.
@@ -1337,6 +1503,8 @@ impl PopoverView {
         let playing = room.transport.is_active();
         let id = room.id.clone();
 
+        let layout = Appearance::layout(cx);
+        let key = |button, primary| player::transport_key(button, primary, layout, glass);
         h_flex()
             .flex_none()
             .items_center()
@@ -1349,17 +1517,22 @@ impl PopoverView {
                     28.0,
                     glass,
                 )
+                .map(|button| key(button, false))
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |this, _, _, cx| this.send(Command::Previous(id.clone()), cx)
                 })),
             )
             .child(
-                if playing {
+                if playing || layout != Layout::Classic {
                     glass::filled_icon_button(
                         ("toggle", index),
-                        AppIcon::Pause,
-                        "Pause",
+                        if playing {
+                            AppIcon::Pause
+                        } else {
+                            AppIcon::Play
+                        },
+                        if playing { "Pause" } else { "Play" },
                         36.0,
                         glass,
                     )
@@ -1367,24 +1540,36 @@ impl PopoverView {
                     glass::icon_button(("toggle", index), AppIcon::Play, "Play", 36.0, glass)
                         .bg(glass.control)
                 }
+                .map(|button| key(button, true))
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |this, _, _, cx| {
                         // Pausing would otherwise shrink the card to a row
                         // under the pointer; keep it open so play is right
                         // where pause was.
-                        this.expanded.insert(id.clone());
+                        if layout == Layout::Classic {
+                            this.expanded.insert(id.clone());
+                        } else {
+                            this.cursor = Some(id.clone());
+                        }
                         this.send(Command::TogglePlayback(id.clone()), cx);
                     }
-                })),
+                }))
+                .map(|button| {
+                    if playing && layout == Layout::Afterglow {
+                        afterglow::pulse(button, glass.accent)
+                    } else {
+                        button.into_any_element()
+                    }
+                }),
             )
             .child(
-                glass::icon_button(("next", index), AppIcon::Next, "Next", 28.0, glass).on_click(
-                    cx.listener({
+                glass::icon_button(("next", index), AppIcon::Next, "Next", 28.0, glass)
+                    .map(|button| key(button, false))
+                    .on_click(cx.listener({
                         let id = id.clone();
                         move |this, _, _, cx| this.send(Command::Next(id.clone()), cx)
-                    }),
-                ),
+                    })),
             )
     }
 
@@ -1554,6 +1739,31 @@ impl PopoverView {
             .px_3()
             .pb_3()
             .children(preferences.household)
+            .child(glass::section_label(glass, "App style").pt_2())
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(Layout::ALL.map(|layout| {
+                        player::layout_tile(layout, settings.layout == layout, glass, cx).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                let height = |cx: &App| {
+                                    preferred_height(this.household.read(cx), cx).max(PAGE_HEIGHT)
+                                };
+                                let old = height(cx);
+                                Appearance::update(cx, |settings| settings.layout = layout);
+                                let change = height(cx) - old;
+                                if change != 0.0 {
+                                    let mut size = window.bounds().size;
+                                    size.height += px(change);
+                                    window.resize(size);
+                                }
+                                this.editing = None;
+                                this.rooms_scroll.set_offset(Default::default());
+                            }),
+                        )
+                    })),
+            )
             .child(glass::section_label(glass, "Theme").pt_2())
             .child(h_flex().flex_wrap().gap_2().children(themes))
             .child(glass::section_label(glass, "Appearance").pt_2())
@@ -1585,7 +1795,7 @@ impl PopoverView {
                         h_flex()
                             .gap_1()
                             .p(px(3.0))
-                            .rounded(px(11.0))
+                            .rounded(glass.radius(11.0))
                             .bg(glass.control)
                             .children(Backdrop::ALL.map(|backdrop| {
                                 glass::segment(
@@ -1611,8 +1821,13 @@ impl PopoverView {
 }
 
 impl Render for PopoverView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let glass = Glass::of(cx);
+        let household = self.household.read(cx);
+        let player_header = self.page == Page::Rooms
+            && glass.layout != Layout::Classic
+            && matches!(household.connection(), Connection::Connected)
+            && !household.rooms().is_empty();
 
         v_flex()
             .size_full()
@@ -1655,7 +1870,12 @@ impl Render for PopoverView {
                         linear_color_stop(glass.sheen.opacity(0.0), 1.0),
                     )),
             )
-            .child(self.render_header(&glass, cx))
+            .when(glass.layout == Layout::Skin98, |root| {
+                root.font_family(player::mono())
+            })
+            .when(!player_header, |root| {
+                root.child(self.masthead(&glass, None, cx))
+            })
             // The rooms list shows a failure among its rooms; elsewhere it
             // goes under the heading, so that it is seen where it happened.
             .children(
@@ -1675,21 +1895,30 @@ impl Render for PopoverView {
                             .child(SharedString::new(notice))
                     }),
             )
-            .child(match self.page {
-                Page::Rooms => self.render_rooms(&glass, cx),
-                Page::Media => self.render_media(&glass, cx),
-                Page::Browse => self.render_browse(&glass, cx),
-                Page::Queue => self.render_queue(&glass, cx),
-                Page::Sound => self.render_sound(&glass, cx),
-                Page::Alarms => self.render_alarms(&glass, cx),
-                Page::Network => self.render_network(&glass, cx),
-                Page::Speaker => self.render_speaker(&glass, cx),
-                Page::Settings => self.render_settings(&glass, cx),
-            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(match self.page {
+                        Page::Rooms => self.render_rooms(&glass, cx),
+                        Page::Media => self.render_media(&glass, cx),
+                        Page::Browse => self.render_browse(&glass, cx),
+                        Page::Queue => self.render_queue(&glass, cx),
+                        Page::Sound => self.render_sound(&glass, cx),
+                        Page::Alarms => self.render_alarms(&glass, cx),
+                        Page::Network => self.render_network(&glass, cx),
+                        Page::Speaker => self.render_speaker(&glass, cx),
+                        Page::Settings => self.render_settings(&glass, cx),
+                    })
+                    .with_animation(
+                        ("page-enter", self.page as usize),
+                        Animation::new(Duration::from_millis(180)),
+                        |page, t| page.opacity(1. - 0.32 * (1. - t).powi(3)),
+                    ),
+            )
     }
 }
 
-/// A vinyl record: a black disc with grooves and a fixed sheen, and a label
 /// in the accent colour that turns while the record plays.
 fn record(size: f32, spinning: bool, glass: &Glass) -> impl IntoElement {
     let groove = |inset: f32| {
@@ -1905,7 +2134,7 @@ fn theme_tile(
         .w(px(width))
         .h(px(42.0))
         .px_2()
-        .rounded(px(12.0))
+        .rounded(glass.radius(12.0))
         .border_1()
         .border_color(if selected {
             glass.accent
@@ -1995,7 +2224,7 @@ mod tests {
         Transport,
     };
     use crate::network::{NetworkNode, Role};
-    use crate::settings::{Appearance, Backdrop, Settings};
+    use crate::settings::{Appearance, Backdrop, Layout, Settings};
     use crate::sonos::{Command, CommandLog};
     use crate::theme::ThemeId;
 
@@ -2201,6 +2430,152 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn player_layouts_target_the_selected_room(cx: &mut TestAppContext) {
+        let mut group = room("A", "Kitchen", Transport::Playing);
+        group.members.push(Member::new("C", "Hall"));
+        let rooms = vec![group, room("B", "Office", Transport::Paused)];
+        let (window, _, log) = open_settled(cx, Connection::Connected, rooms);
+        for layout in Layout::ALL
+            .into_iter()
+            .filter(|layout| *layout != Layout::Classic)
+        {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("settings", cx);
+                window.click(format!("layout-{}", layout.slug()), cx);
+                window.click("back", cx);
+                assert_eq!(Appearance::layout(cx), layout);
+                assert!(log.take().is_empty());
+                window.click(("room", 1usize), cx);
+                window.click(("next", 1usize), cx);
+                window.click(("mute", 1usize), cx);
+                window.click(("group", 0usize), cx);
+                assert!(window.try_find("member-0-B").is_some());
+                window.click(("group", 0usize), cx);
+                window.click(("room", 0usize), cx);
+                assert!(window.try_find("speaker-mute-C").is_some());
+                window.click(("room", 0usize), cx);
+                window.press("n", cx);
+            })
+            .expect("the window is open");
+            let commands = log.take();
+            assert_eq!(commands[0], Command::Next(id("B")));
+            assert!(matches!(&commands[1],Command::SetMuted(target,_) if *target==id("B")));
+            assert_eq!(commands[2..], [Command::Next(id("A"))]);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn tape_deck_dial_changes_volume_by_drag_distance_and_respects_limits(cx: &mut TestAppContext) {
+        let (window, _, log) = open_settled(
+            cx,
+            Connection::Connected,
+            vec![room("A", "Kitchen", Transport::Playing)],
+        );
+        cx.update_window(window, |_, window, cx| {
+            Appearance::update(cx, |settings| {
+                settings.layout = Layout::TapeDeck;
+                settings.set_volume_limit(&id("A"), 35);
+            });
+            window.render_frame(cx);
+            window.click("volume-dial", cx);
+            assert!(log.take().is_empty());
+            let start = window.find("volume-dial").bounds().center();
+            window.drag(start, start - point(px(0.), px(48.)), cx);
+        })
+        .expect("the window is open");
+        let commands = log.take();
+        assert_eq!(commands.last(), Some(&Command::SetVolume(id("A"), 35)));
+        assert!(
+            commands
+                .iter()
+                .all(|cmd| matches!(cmd, Command::SetVolume(_, 30..=35)))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn idle_player_opens_media_for_the_selected_room(cx: &mut TestAppContext) {
+        let mut office = room("B", "Office", Transport::Stopped);
+        office.now_playing = None;
+        let (window, household, log) = open_settled(
+            cx,
+            Connection::Connected,
+            vec![room("A", "Kitchen", Transport::Playing), office],
+        );
+        let item = favourite("Radio", false);
+        cx.update_window(window, |_, window, cx| {
+            household.update(cx, |h, _| {
+                h.set_library(Library {
+                    favourites: vec![item.clone()],
+                    ..Library::default()
+                })
+            });
+            Appearance::update(cx, |settings| settings.layout = Layout::Afterglow);
+            window.render_frame(cx);
+            window.click(("room", 1usize), cx);
+            window.click("choose-music", cx);
+            assert_eq!(log.take(), [Command::LoadMedia]);
+            window.click("media-favourite-0", cx);
+        })
+        .expect("the window is open");
+        assert_eq!(
+            log.take(),
+            [Command::PlayMedia {
+                room: id("B"),
+                item
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn slim_sliders_separate_track_position_from_room_volume(cx: &mut TestAppContext) {
+        let mut playing = room("A", "Kitchen", Transport::Playing);
+        playing.progress = Some(Progress {
+            elapsed: 30,
+            duration: 200,
+            track: 1,
+        });
+        let (window, _, log) = open_settled(
+            cx,
+            Connection::Connected,
+            vec![playing, room("B", "Office", Transport::Stopped)],
+        );
+        cx.update_window(window, |_, window, cx| {
+            Appearance::update(cx, |settings| settings.layout = Layout::Synthwave);
+            window.render_frame(cx);
+            let tracks = window.find_all("slider-bar-container");
+            assert_eq!(tracks.len(), 3);
+            let seek = tracks[0].bounds();
+            window.drag(
+                seek.center(),
+                seek.center() + point(seek.size.width * 0.25, px(0.)),
+                cx,
+            );
+        })
+        .expect("the window is open");
+        let commands = log.take();
+        assert!(
+            matches!(&commands[..], [Command::Seek(target, 149..=151)] if *target == id("A")),
+            "{commands:?}"
+        );
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let other = window.find_all("slider-bar-container")[2].bounds();
+            window.drag(
+                other.center(),
+                other.center() + point(other.size.width * 0.25, px(0.)),
+                cx,
+            );
+        })
+        .expect("the window is open");
+        let commands = log.take();
+        assert!(
+            matches!(commands.last(), Some(Command::SetVolume(target, 74..=76)) if *target == id("B")),
+            "{commands:?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn settings_page_changes_the_theme_and_background(cx: &mut TestAppContext) {
         let rooms = vec![room("RINCON_A", "Bedroom", Transport::Playing)];
         let (window, _, log) = open_settled(cx, Connection::Connected, rooms);
@@ -2344,10 +2719,20 @@ mod tests {
             window.click("network", cx);
             // The page opens on the map, which shows the same speakers.
             assert!(window.try_find("map-node-RINCON_A").is_some());
+            assert!(window.try_find("orbit-RINCON_Z").is_some());
+            window.click("orbit-RINCON_Z", cx);
+            assert!(window.try_find("map-node-RINCON_Z").is_some());
+            assert!(window.try_find("map-node-RINCON_A").is_none());
+            window.click("network-view-rooms", cx);
+            assert!(window.try_find("map-node-RINCON_A").is_some());
             assert!(window.try_find("map-node-RINCON_Z").is_some());
             assert!(window.try_find("node-RINCON_A").is_none());
 
-            window.click("network-view-list", cx);
+            window.click("network-view-channels", cx);
+            window.click(("network-channel", 0usize), cx);
+            assert!(window.try_find("node-RINCON_A").is_none());
+            assert!(window.try_find("node-RINCON_Z").is_some());
+            window.click("channels-all", cx);
             assert!(window.try_find("map-node-RINCON_A").is_none());
             assert!(window.try_find("node-RINCON_A").is_some());
             // Bonded speakers are not rooms, but they are on the network.
@@ -2383,6 +2768,55 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.click("rediscover", cx))
             .expect("the window is open");
         assert_eq!(log.take(), [Command::Rediscover]);
+    }
+
+    #[gpui_kit::test]
+    fn orbit_pages_and_back_preserve_the_selected_room(cx: &mut TestAppContext) {
+        let (window, household, log) = open_settled(
+            cx,
+            Connection::Connected,
+            vec![room("R0", "Room 0", Transport::Playing)],
+        );
+        let nodes = (0..9)
+            .map(|index| NetworkNode {
+                id: SpeakerId(format!("R{index}")),
+                room: format!("Room {index}"),
+                model: Some("Sonos One".to_owned()),
+                ip: None,
+                software: None,
+                wired: false,
+                frequency_mhz: None,
+                bonded: false,
+                bonded_to: None,
+                missing: false,
+                role: None,
+                battery: None,
+                generation: None,
+                microphone: false,
+                airplay: false,
+            })
+            .collect();
+        cx.update(|cx| household.update(cx, |home, _| home.set_network(nodes)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("network", cx);
+            assert!(window.try_find("orbit-R7").is_some());
+            assert!(window.try_find("orbit-R8").is_none());
+            window.click("orbit-next", cx);
+            window.click("map-node-R8", cx);
+            window.click("back", cx);
+            assert!(window.try_find("map-node-R8").is_some());
+            window.click("orbit-back", cx);
+            window.click("network-view-rooms", cx);
+            window.click("map-node-R0", cx);
+            window.click("back", cx);
+            assert!(window.try_find("map-node-R1").is_some());
+            window.click("back", cx);
+            window.click("network", cx);
+            assert!(window.try_find("orbit-R0").is_some());
+        })
+        .expect("the window is open");
+        assert_eq!(log.take(), [Command::LoadNetwork, Command::LoadNetwork]);
     }
 
     #[gpui_kit::test]

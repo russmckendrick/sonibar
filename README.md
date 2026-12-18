@@ -26,8 +26,9 @@ to sign in to, and nothing leaves your home.
 
 ## What it does
 
-- **Every room at a glance.** Whatever is playing sits at the top with its
-  artwork; idle rooms take one line each, with volume and a play button.
+- **Seven app styles.** Watch Blue Hour change colour with the track or
+  follow the moving ribbons in Aurora. Choose from Classic, Afterglow,
+  Tape Deck, Skin ’98 and Synthwave too.
 - **Volume the way you want it.** One slider brings a whole group to the same
   level. Open the group to set each speaker on its own.
 - **Grouping.** Tick the rooms that should play together; untick to send one
@@ -46,8 +47,9 @@ to sign in to, and nothing leaves your home.
   limit per speaker.
 - **Alarms.** Switch your Sonos alarms on and off, change when and where they
   go off, and add or remove them.
-- **A map of your system.** See every speaker, how it is connected, what is
-  bonded to what, and what is playing where. Click any speaker for its details.
+- **Network.** See your rooms around the hub in Orbit, find groups in
+  Room index or use Channels to see which speakers share a Wi-Fi channel.
+  Open a speaker for its connection and device details.
 - **Twelve themes.** A neutral one that follows your system's light or dark
   mode, and eleven borrowed from popular code editors, all on a glass
   background that lets your desktop show through as much as you like.
@@ -113,7 +115,10 @@ The [usage guide](docs/guides/usage.md) covers each page in detail.
 
 ## Settings
 
-- **Theme.** Pick one and it applies straight away.
+- **App style.** Pick a thumbnail to change the player and every page,
+  including the network map. Sonibar remembers your choice. Classic is
+  the default.
+- **Theme.** Pick the colours for Classic or tint the glass of another style.
 - **Background.** *Clear* shows your desktop through a light tint, *Frosted*
   leaves a hint of it, and *Solid* shows none.
 - **Start at login.** Opens Sonibar whenever you log in.

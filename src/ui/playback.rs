@@ -2,8 +2,9 @@
 //! place in the track, shuffle and repeat. Also the household-wide actions
 //! below the rooms, and working the rooms from the keyboard.
 
-use gpui_kit::component::h_flex;
 use gpui_kit::component::slider::Slider;
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, IntoElement, KeyDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
@@ -13,7 +14,7 @@ use super::glass::{self, Glass};
 use super::{Page, PopoverView};
 use crate::assets::AppIcon;
 use crate::model::{self, PlayMode, Repeat, Room, SpeakerId};
-use crate::settings::Appearance;
+use crate::settings::{Appearance, Layout};
 use crate::sonos::Command;
 
 /// Whether there is anything to offer below the rooms: something to pause,
@@ -37,9 +38,26 @@ impl PopoverView {
         }
         let mut chips: Vec<AnyElement> = Vec::new();
 
+        let styled = settings.layout != Layout::Classic;
+        let action = |id: &'static str, label: &'static str, icon| {
+            if styled {
+                glass::pill_button(id, label, glass)
+                    .flex_1()
+                    .justify_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .child(
+                        Icon::new(icon)
+                            .with_size(px(15.))
+                            .text_color(glass.accent_text),
+                    )
+            } else {
+                glass::chip(id, label, glass)
+            }
+        };
         if rooms.iter().any(|room| room.transport.is_active()) {
             chips.push(
-                glass::chip("pause-all", "Pause all", glass)
+                action("pause-all", "Pause all", AppIcon::Pause)
                     .on_click(cx.listener(|this, _, _, cx| this.send(Command::PauseAll, cx)))
                     .into_any_element(),
             );
@@ -49,13 +67,23 @@ impl PopoverView {
         if let [first, _, ..] = rooms {
             let lead = first.id.clone();
             chips.push(
-                glass::chip("group-all", "Group all", glass)
+                action("group-all", "Group all", AppIcon::Link)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.send(Command::GroupAll(lead.clone()), cx);
                     }))
                     .into_any_element(),
             );
         }
+        let actions = if styled && !chips.is_empty() {
+            Some(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .children(std::mem::take(&mut chips)),
+            )
+        } else {
+            None
+        };
         // Pinned things play in the room the shortcuts work on.
         let target = self
             .household
@@ -98,6 +126,8 @@ impl PopoverView {
                 .px_3()
                 .pt_1()
                 .pb_3()
+                .when(styled, |row| row.px_4().pt_2().pb_4())
+                .children(actions)
                 .children(chips)
                 .into_any_element(),
         )
@@ -186,16 +216,21 @@ impl PopoverView {
                 .gap_1()
                 .child(shuffle)
                 .child(time(progress.elapsed).text_right())
-                .child(
-                    Slider::new(&slider.state)
-                        .accessibility_label(format!(
-                            "Place in the track in {}",
-                            room.display_name()
-                        ))
-                        .bg(glass.accent)
-                        .text_color(rgb(0xFFFFFF))
-                        .flex_1(),
-                )
+                .child({
+                    let label = format!("Place in the track in {}", room.display_name());
+                    if Appearance::layout(cx) != Layout::Classic {
+                        super::player::strip(slider, label, glass, false, true, cx)
+                            .flex_1()
+                            .into_any_element()
+                    } else {
+                        Slider::new(&slider.state)
+                            .accessibility_label(label)
+                            .bg(glass.accent)
+                            .text_color(rgb(0xFFFFFF))
+                            .flex_1()
+                            .into_any_element()
+                    }
+                })
                 .child(time(progress.duration))
                 .child(repeat)
                 .into_any_element(),
@@ -232,10 +267,12 @@ impl PopoverView {
             return;
         }
         // Until the arrows have been used, the keys act on the first room.
+        let classic = Appearance::layout(cx) == Layout::Classic;
         let place = self
             .cursor
             .as_ref()
-            .and_then(|cursor| rooms.iter().position(|(id, _)| id == cursor));
+            .and_then(|cursor| rooms.iter().position(|(id, _)| id == cursor))
+            .or_else(|| (!classic).then_some(0));
         let (room, muted) = rooms[place.unwrap_or(0)].clone();
 
         match event.keystroke.key.as_str() {
@@ -264,6 +301,10 @@ impl PopoverView {
                 }
                 self.cursor = Some(room);
             }
+        }
+        if !classic && matches!(event.keystroke.key.as_str(), "down" | "up") {
+            self.rooms_scroll.set_offset(Default::default());
+            self.editing = None;
         }
         cx.notify();
     }

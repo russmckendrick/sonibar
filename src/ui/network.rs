@@ -11,103 +11,241 @@ use gpui_kit::{
 };
 
 use super::glass::{self, Glass};
-use super::{NetworkView, Page, PopoverView, map, speaker_icon};
+use super::{NetworkView, Page, PopoverView, speaker_icon};
 use crate::assets::AppIcon;
+use crate::diagram::{self, Kind};
 use crate::household::Device;
 use crate::model::{self, SpeakerId};
-use crate::network::{DeviceDetails, NetworkNode};
+use crate::network::{Channel, DeviceDetails, NetworkNode};
+use crate::settings::Layout;
 
 impl PopoverView {
     pub(super) fn render_network(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
-        let nodes = self.household.read(cx).network().to_vec();
-        let map = self.network_view == NetworkView::Map;
-
+        let home = self.household.read(cx);
+        let nodes = home.network().to_vec();
+        let diagram = diagram::layout(&nodes, home.rooms());
+        let rooms = diagram
+            .cards
+            .iter()
+            .filter(|c| c.kind == Kind::Room)
+            .count();
+        let wired = nodes.iter().filter(|n| n.wired && !n.missing).count();
+        let offline = nodes.iter().filter(|n| n.missing).count();
+        let measures = format!(
+            "{rooms} room{} · {} device{}",
+            if rooms == 1 { "" } else { "s" },
+            nodes.len(),
+            if nodes.len() == 1 { "" } else { "s" }
+        );
+        let mut links = format!("{} Wi-Fi · {wired} Ethernet", nodes.len() - wired - offline);
+        if offline > 0 {
+            links.push_str(&format!(" · {offline} offline"));
+        }
         let views = h_flex()
             .flex_none()
-            .w(px(132.0))
+            .mx_3()
             .gap_1()
-            .p(px(3.0))
-            .rounded(px(11.0))
+            .p(px(3.))
+            .rounded(glass.radius(11.))
             .bg(glass.control)
             .children(
                 [
-                    (NetworkView::Map, "Map", "map"),
-                    (NetworkView::List, "List", "list"),
+                    (NetworkView::Orbit, "Orbit", "orbit"),
+                    (NetworkView::Rooms, "Room index", "rooms"),
+                    (NetworkView::Channels, "Channels", "channels"),
                 ]
                 .map(|(view, label, slug)| {
                     glass::segment(
                         SharedString::from(format!("network-view-{slug}")),
                         label,
-                        view == self.network_view,
+                        self.network_view == view,
                         glass,
                     )
+                    .h(px(28.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.network_view = view;
-                        this.map_opened = std::time::Instant::now();
                         cx.notify();
                     }))
                 }),
             );
-        let toolbar = h_flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .px_3()
-            .pb_2()
-            .child(views)
-            .when(map && !nodes.is_empty(), |toolbar| {
-                toolbar.child(self.render_copy_button(glass, cx))
-            });
-
-        let body = if nodes.is_empty() {
+        let body = if diagram.cards.is_empty() {
             h_flex()
                 .justify_center()
                 .py_6()
                 .child(Spinner::new().color(glass.text_dim))
                 .into_any_element()
-        } else if map {
-            v_flex()
-                .gap_3()
-                .child(self.render_map(glass, cx))
-                .child(self.render_map_legend(glass, map::has_groups(cx, self)))
-                .into_any_element()
         } else {
-            let wired = nodes.iter().filter(|node| node.wired).count();
-            let summary = format!(
-                "{} speakers · {wired} on Ethernet · {} wireless",
-                nodes.len(),
-                nodes.len() - wired
-            );
-            let cards: Vec<AnyElement> = nodes
-                .iter()
-                .map(|node| self.render_node(node, glass, cx))
-                .collect();
-            v_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .px_1()
-                        .text_size(px(11.0))
-                        .text_color(glass.text_faint)
-                        .child(summary),
-                )
-                .children(cards)
-                .into_any_element()
+            match self.network_view {
+                NetworkView::Orbit => self.render_orbit(&diagram.cards, glass, cx),
+                NetworkView::Rooms => self.render_room_index(&diagram.cards, glass, cx),
+                NetworkView::Channels => self.render_channels(&nodes, glass, cx),
+            }
         };
-
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(toolbar)
+            .child(views)
+            .when(!nodes.is_empty(), |page| {
+                page.child(
+                    h_flex()
+                        .flex_none()
+                        .justify_between()
+                        .items_center()
+                        .px_3()
+                        .gap_2()
+                        .h(px(35.))
+                        .text_size(px(11.))
+                        .border_b_1()
+                        .border_color(glass.divider)
+                        .child(div().flex_none().font_medium().child(measures))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(10.))
+                                .text_color(glass.text_dim)
+                                .child(links),
+                        ),
+                )
+            })
             .child(
                 div()
-                    .id("network-page")
+                    .id(("network-page", self.network_view as usize))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_3()
                     .pb_3()
                     .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn render_channels(
+        &self,
+        nodes: &[NetworkNode],
+        g: &Glass,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut counts = std::collections::BTreeMap::new();
+        for node in nodes {
+            *counts.entry(node.channel()).or_insert(0usize) += 1;
+        }
+        let peak = counts.values().copied().max().unwrap_or(1);
+        let selected = self.channel.filter(|key| counts.contains_key(key));
+        let devices = nodes
+            .iter()
+            .filter(|n| selected.is_none_or(|c| n.channel() == c))
+            .collect::<Vec<_>>();
+        let mut body = v_flex().flex_none();
+        let bars = counts
+            .into_iter()
+            .enumerate()
+            .map(|(index, (key, count))| {
+                let (name, detail) = match key {
+                    Channel::Radio(band, channel) => (format!("Ch {channel}"), band),
+                    Channel::Ethernet => ("Wired".into(), "Ethernet"),
+                    Channel::Wireless => ("Wi-Fi".into(), "Unknown"),
+                    Channel::Offline => ("Offline".into(), "Missing"),
+                };
+                let active = selected == Some(key);
+                let hover = g.control;
+                let ink = if active { g.accent_text } else { g.text_dim };
+                let fill = if active {
+                    g.accent
+                } else {
+                    g.text_faint.opacity(0.58)
+                };
+                v_flex()
+                    .id(("network-channel", index))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("{name}, {detail}, {count} devices"))
+                    .cursor_pointer()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .gap_1()
+                    .py_2()
+                    .rounded(g.radius(10.))
+                    .text_color(ink)
+                    .when(active, |bar| bar.bg(g.accent_wash))
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.channel = (!active).then_some(key);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .font_semibold()
+                            .text_size(px(13.))
+                            .child(count.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .h(px(62. * count as f32 / peak as f32))
+                            .rounded(g.radius(4.))
+                            .bg(fill),
+                    )
+                    .child(div().font_semibold().text_size(px(11.)).child(name))
+                    .child(div().text_size(px(10.)).child(detail))
+            })
+            .collect::<Vec<_>>();
+        // Keep labels legible even on systems spanning many bands.
+        let rows = bars.len().div_ceil(6);
+        let columns = bars.len().div_ceil(rows);
+        let mut bars = bars.into_iter();
+        for _ in 0..rows {
+            body = body.child(
+                h_flex()
+                    .flex_none()
+                    .items_end()
+                    .px_3()
+                    .py_1()
+                    .gap_1()
+                    .children(bars.by_ref().take(columns)),
+            );
+        }
+        let heading = match selected {
+            None => "All devices".to_owned(),
+            Some(Channel::Radio(band, ch)) => format!("{band} · Channel {ch}"),
+            Some(Channel::Wireless) => "Unknown channel".into(),
+            Some(Channel::Ethernet) => "Ethernet".into(),
+            Some(Channel::Offline) => "Not on the network".into(),
+        };
+        let heading = h_flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(px(36.))
+            .px_4()
+            .bg(g.accent_wash)
+            .text_color(g.accent_text)
+            .text_size(px(12.))
+            .font_semibold()
+            .child(format!("{heading} · {}", devices.len()))
+            .when(selected.is_some(), |head| {
+                head.child(
+                    glass::chip("channels-all", "Show all", g).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.channel = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+            });
+        body.child(heading)
+            .child(
+                v_flex()
+                    .when(g.layout == Layout::Classic, |list| {
+                        list.px_3().pt_2().gap_2()
+                    })
+                    .children(
+                        devices
+                            .into_iter()
+                            .map(|node| self.render_node(node, g, cx)),
+                    ),
             )
             .into_any_element()
     }
@@ -308,7 +446,7 @@ impl PopoverView {
                             .items_center()
                             .justify_center()
                             .size(px(icon + 20.0))
-                            .rounded(px(if alone { 14.0 } else { 11.0 }))
+                            .rounded(glass.radius(if alone { 14.0 } else { 11.0 }))
                             .border_1()
                             .border_color(glass.panel_edge)
                             .when(node.missing, |tile| tile.border_dashed())
@@ -400,15 +538,30 @@ impl PopoverView {
             (true, true) => "Bonded speaker".to_owned(),
             (true, false) => "Speaker".to_owned(),
         };
-        let link = match node.band() {
-            _ if node.missing => node.link(),
-            Some(band) => format!("{} · {band}", node.connection()),
-            None => node.connection().to_owned(),
+        let kind = if let Some(role) = node.role {
+            format!(
+                "{} · {}",
+                role.name(),
+                model.strip_prefix("Sonos ").unwrap_or(model)
+            )
+            .trim_end_matches(" · ")
+            .to_owned()
+        } else {
+            kind
         };
+        let link = node.link();
         let hover = glass.control;
         let id = node.id.clone();
 
-        glass::panel(glass)
+        let panel = if glass.layout == Layout::Classic {
+            glass::panel(glass)
+        } else {
+            div()
+                .border_t_1()
+                .border_color(glass.divider)
+                .when(open, |card| card.bg(glass.panel))
+        };
+        panel
             .flex()
             .flex_col()
             .flex_none()
@@ -422,11 +575,14 @@ impl PopoverView {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .rounded(px(13.0))
+                    .when(glass.layout == Layout::Classic, |row| row.rounded(px(13.)))
+                    .when(glass.layout != Layout::Classic, |row| row.px_4())
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_inspecting(&id, cx)))
-                    .child(speaker_icon(model, 30.0).text_color(if node.bonded {
+                    .child(speaker_icon(model, 30.0).text_color(if open {
+                        glass.accent_text
+                    } else if node.bonded {
                         glass.text_faint
                     } else {
                         glass.text_dim
@@ -476,7 +632,7 @@ impl PopoverView {
                         div()
                             .flex_none()
                             .size(px(7.0))
-                            .rounded_full()
+                            .rounded(glass.radius(4.))
                             .bg(if node.wired {
                                 glass.accent
                             } else {

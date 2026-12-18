@@ -65,6 +65,10 @@ the group to the same level; the per-speaker sliders set them apart again.
 | `announce.rs` | The tray icon's status, and notifications when a room changes track. |
 | `placement.rs` | Decides where the popover goes on screen. |
 | `ui/` | The popover's pages (rooms, queue, sound, media and the music library, alarms, network map, speaker, settings) and the glass styling they are built from. |
+| `ui/player.rs` | The six alternatives to Classic, the shared page header, style previews, playback animations and volume dial. |
+| `ui/afterglow.rs` | The animated flock, reflections, sky and playback glow. |
+| `ui/map.rs` | Orbit's paged radial layout, animated links, room selection and Room index. |
+| `ui/network.rs` | Network navigation, channel filters, expandable device list and speaker details. |
 | `theme.rs` | The colour themes: six colours each, from which everything else is derived. |
 | `settings.rs` | The user's choices and the file they are saved in. |
 | `autostart.rs` | Starting at login, per platform. |
@@ -78,7 +82,7 @@ the group to the same level; the per-speaker sliders set them apart again.
 | `recents.rs` | What was played from Sonibar lately, and the file it is kept in. |
 | `update.rs` | Asking GitHub for the latest release, when the user asks. |
 | `network.rs` | Each speaker's network details, read from the household topology. |
-| `diagram.rs` | The network map's layout, and the same map as Mermaid text. |
+| `diagram.rs` | The room inventory, ordered bonded speakers and Mermaid export. |
 | `xml.rs` | The little XML reading the modules above need. |
 | `http.rs` | Plain HTTP for artwork and the UPnP calls `sonos-sdk` does not expose. |
 | `model.rs` | Plain data shared by the above. |
@@ -92,11 +96,46 @@ GPUI has no tray API, so each platform uses what is native to it:
 `tray-icon`'s Linux backend would need a GTK main loop, which GPUI does not
 run.
 
+## Network views
+
+Opening Network from Rooms selects Orbit. Returning from a speaker keeps
+the current view. Orbit follows the selected speaker ID across topology
+updates and shows eight nodes per page. Room index reads the live playback
+groups separately from the bonds in the topology. Channels uses
+`NetworkNode::channel` to put each device in exactly one bucket. Missing
+devices take precedence over Ethernet, which takes precedence over radio
+data. A band and channel number together identify a radio channel.
+
+The website demo derives the same views from its sample devices and
+playback groups in `site/app.js`.
+
 ## The glass
 
 The popover's window is transparent, with the system's blur behind it where
 there is one. Every colour is derived in `src/ui/glass.rs` from the six a theme
 supplies.
+
+The `layout` preference in `settings.rs` defaults to Classic. The other
+layouts reuse the keyboard cursor (a coordinator ID) as the selected room.
+They share Classic's transport commands, grouping editor and slider states.
+The dial uses the same volume limits as the sliders. Seeking sends a
+command only on release. Older settings containing `club-mix` or `vinyl` load as
+Afterglow and keep their other preferences.
+
+The style palettes live in `theme.rs`. `Glass::of` combines the app style,
+theme and backdrop for all pages. `Glass::display` resolves an opaque
+display. The player shares its top edge with the toolbar. Other pages
+reuse the style's navigation, control shapes and colours. The illustrations live
+in `site/players/`. The binary
+embeds those files and decodes each once in `assets.rs`. The interactive
+site uses them directly, with its preview styling in `site/players.css`.
+The cassette hubs, perspective grid and meters animate during playback.
+Afterglow paints its moving sky and reflections on a single canvas above
+the cached sunset, including when idle. Aurora draws moving light above its
+abstract waves. Blue Hour uses the room's playback position to blend two
+colour variants of the same curves. The snapshot tests advance GPUI's
+clock past the page entrance and check the idle sky and each playing style
+for motion.
 
 Two things there are easy to get wrong:
 

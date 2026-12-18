@@ -19,6 +19,7 @@ use crate::theme::{Palette, ThemeId};
 pub struct Settings {
     pub theme: ThemeId,
     pub backdrop: Backdrop,
+    pub layout: Layout,
     /// Whether to start when the user logs in. The system holds the entry
     /// that makes this happen; this records that it was asked for.
     pub start_at_login: bool,
@@ -47,6 +48,58 @@ pub struct Settings {
     /// they were pinned.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<MediaItem>,
+}
+
+/// The app style, including its Rooms player and navigation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layout {
+    #[default]
+    Classic,
+    #[serde(alias = "club-mix", alias = "vinyl")]
+    Afterglow,
+    TapeDeck,
+    #[serde(rename = "skin-98")]
+    Skin98,
+    Synthwave,
+    BlueHour,
+    Aurora,
+}
+
+impl Layout {
+    pub const ALL: [Self; 7] = [
+        Self::Classic,
+        Self::Afterglow,
+        Self::TapeDeck,
+        Self::Skin98,
+        Self::Synthwave,
+        Self::BlueHour,
+        Self::Aurora,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Afterglow => "Afterglow",
+            Self::TapeDeck => "Tape Deck",
+            Self::Skin98 => "Skin ’98",
+            Self::Synthwave => "Synthwave",
+            Self::BlueHour => "Blue Hour",
+            Self::Aurora => "Aurora",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Afterglow => "afterglow",
+            Self::TapeDeck => "tape-deck",
+            Self::Skin98 => "skin-98",
+            Self::Synthwave => "synthwave",
+            Self::BlueHour => "blue-hour",
+            Self::Aurora => "aurora",
+        }
+    }
 }
 
 /// Keyboard shortcuts that work whatever application is in front.
@@ -270,6 +323,12 @@ impl Appearance {
             .unwrap_or_default()
     }
 
+    pub fn layout(cx: &App) -> Layout {
+        cx.try_global::<Self>()
+            .map(|a| a.settings.layout)
+            .unwrap_or_default()
+    }
+
     /// The colours of the current theme.
     pub fn palette(cx: &App) -> Palette {
         Self::settings(cx).theme.palette(system_is_dark(cx))
@@ -310,7 +369,7 @@ impl Appearance {
     /// Keeps GPUI Kit's own components (tooltips, focus rings) on the same
     /// side of light and dark as the chosen theme.
     fn sync_components(cx: &mut App) {
-        let dark = Self::palette(cx).dark;
+        let dark = Self::layout(cx) != Layout::Classic || Self::palette(cx).dark;
         if cx.theme().is_dark() != dark {
             let mode = if dark {
                 ThemeMode::Dark
@@ -345,6 +404,7 @@ mod tests {
     fn settings_survive_a_save_and_load() {
         let path = scratch_file("roundtrip");
         let settings = Settings {
+            layout: Layout::Afterglow,
             start_at_login: true,
             ..Settings::new(ThemeId::TokyoNight, Backdrop::Frosted)
         };
@@ -352,6 +412,37 @@ mod tests {
 
         assert_eq!(Settings::load(&path), settings);
         assert!(!path.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn retired_layout_loads_as_afterglow_without_losing_preferences() {
+        for retired in ["club-mix", "vinyl"] {
+            let settings: Settings =
+                toml::from_str(&format!("layout = '{retired}'\ntheme = 'nord'"))
+                    .expect("legacy layout");
+            assert_eq!(settings.layout, Layout::Afterglow);
+            assert_eq!(settings.theme, ThemeId::Nord);
+            assert_eq!(
+                toml::Value::try_from(&settings).expect("converted settings")["layout"].as_str(),
+                Some("afterglow")
+            );
+        }
+    }
+
+    #[test]
+    fn old_settings_keep_classic_and_every_layout_round_trips() {
+        let old: Settings = toml::from_str("theme = 'nord'").expect("old settings");
+        assert_eq!(old.layout, Layout::Classic);
+        for layout in Layout::ALL {
+            let settings: Settings =
+                toml::from_str(&format!("layout = '{}'", layout.slug())).expect("layout");
+            assert_eq!(settings.layout, layout);
+            let saved = toml::to_string(&settings).expect("serialize");
+            assert_eq!(
+                toml::from_str::<Settings>(&saved).expect("deserialize"),
+                settings
+            );
+        }
     }
 
     #[test]

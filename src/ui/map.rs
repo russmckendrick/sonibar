@@ -1,497 +1,244 @@
-//! The network map: the household drawn as a tree, with links that draw
-//! themselves in and carry pulses to whatever is playing.
-
-use std::time::Duration;
-
+//! The same room inventory drives Orbit and the room index. The lines show
+//! logical connections, never inferred wireless hops.
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, Hsla,
+    Animation, AnimationExt as _, AnyElement, Bounds, ClipboardItem, Context, Div, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     canvas, div, fill, point, px, size,
 };
+use std::time::{Duration, Instant};
 
 use super::glass::{self, Glass};
-use super::{PopoverView, WIDTH, speaker_icon};
+use super::{PopoverView, WIDTH, player, speaker_icon};
 use crate::assets::AppIcon;
-use crate::diagram::{self, Card, Diagram, Kind, Part, Span};
+use crate::diagram::{self, Card, Kind};
 
-/// The map's width: the popover's, less the page's padding either side.
-const MAP_WIDTH: f32 = WIDTH - 24.0;
-/// Where the hub sits, and its radius.
-const HUB: (f32, f32) = (26.0, 26.0);
-const HUB_RADIUS: f32 = 18.0;
-/// The left edge of the cards.
-const CARD_LEFT: f32 = 58.0;
-/// The radius of the bend where a link turns towards its box.
-const BEND: f32 = 10.0;
+const PAGE: usize = 8;
+const X: f32 = (WIDTH - 2.) / 2.;
+const Y: f32 = 130.;
 
-/// How far apart, in seconds, successive rows appear.
-const STAGGER: f32 = 0.045;
-/// How fast a pulse travels along a link, in pixels per second.
-const PULSE_SPEED: f32 = 110.0;
-/// How long the halo around something playing takes to swell and fade.
-const HALO_PERIOD: f32 = 1.8;
-/// How long "Copied" is shown for.
-const COPIED_FOR: Duration = Duration::from_millis(1600);
+fn node_width(count: usize) -> f32 {
+    if count == PAGE { 90. } else { 100. }
+}
 
-/// The link from the hub to a card: down the trunk, round a bend, across.
-struct Link {
-    /// Where the link leaves the hub, and the card edge it arrives at.
-    from: Point<Pixels>,
-    to: Point<Pixels>,
+fn position(i: usize, n: usize) -> (f32, f32) {
+    let angle = std::f32::consts::TAU * i as f32 / n as f32;
+    (X + 131. * angle.sin(), Y - 100. * angle.cos())
+}
+
+#[derive(Clone, Copy)]
+struct Spoke {
+    x: f32,
+    y: f32,
     wired: bool,
     playing: bool,
-    /// How far down the trunk this card is, for timing its appearance.
-    order: usize,
+    grouped: bool,
 }
 
-impl Link {
-    fn to_card(card: &Card, order: usize) -> Self {
-        Self {
-            from: point(px(HUB.0), px(HUB.1 + HUB_RADIUS)),
-            to: point(px(CARD_LEFT), px(card.anchor())),
-            wired: card.wired,
-            playing: card.playing,
-            order,
-        }
-    }
-
-    /// The length of the link: down the trunk, round the bend, across to the card.
-    fn length(&self) -> f32 {
-        let down = (self.to.y - self.from.y).as_f32() - BEND;
-        let across = (self.to.x - self.from.x).as_f32() - BEND;
-        down.max(0.0) + BEND * std::f32::consts::FRAC_PI_2 + across.max(0.0)
-    }
-
-    /// The point a given distance along the link.
-    fn at(&self, distance: f32) -> Point<Pixels> {
-        let down = ((self.to.y - self.from.y).as_f32() - BEND).max(0.0);
-        let bend = BEND * std::f32::consts::FRAC_PI_2;
-        let (x, y) = (self.from.x.as_f32(), self.from.y.as_f32());
-
-        if distance <= down {
-            point(px(x), px(y + distance))
-        } else if distance <= down + bend {
-            // A quarter circle from heading down to heading right.
-            let angle = (distance - down) / BEND;
-            point(
-                px(x + BEND * (1.0 - angle.cos())),
-                px(y + down + BEND * angle.sin()),
-            )
-        } else {
-            point(
-                px((x + BEND + (distance - down - bend)).min(self.to.x.as_f32())),
-                self.to.y,
-            )
-        }
-    }
-}
-
-/// Everything the map's lines and pulses need, captured for painting.
-struct Scene {
-    links: Vec<Link>,
-    /// Seconds since the map was opened.
-    elapsed: f32,
-    wired: Hsla,
-    wireless: Hsla,
-    accent: Hsla,
-}
-
-impl Scene {
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let origin = bounds.origin;
-        let at = |point: Point<Pixels>| point + origin;
-
-        for link in &self.links {
-            // Links appear in order down the trunk, each drawing itself in.
-            let shown = ((self.elapsed - link.order as f32 * STAGGER) / 0.45).clamp(0.0, 1.0);
-            if shown <= 0.0 {
-                continue;
-            }
-            let length = link.length();
-            let end = length * ease_out(shown);
-            let colour = if link.wired {
-                self.wired
-            } else {
-                self.wireless
-            };
-
-            let mut path = PathBuilder::stroke(px(if link.wired { 1.8 } else { 1.2 }));
-            if !link.wired {
-                path = path.dash_array(&[px(3.0), px(3.0)]);
-            }
-            path.move_to(at(link.from));
-            // Short straight steps follow the bend closely enough.
-            let steps = (end / 3.0).ceil().max(1.0) as usize;
-            for step in 1..=steps {
-                path.line_to(at(link.at(end * step as f32 / steps as f32)));
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, colour.opacity(0.85 * shown));
-            }
-
-            // Audio on its way: pulses run from the hub to whatever is playing.
-            if link.playing && shown >= 1.0 {
-                let period = length + 46.0;
-                for offset in [0.0, 0.5] {
-                    let travelled = (self.elapsed * PULSE_SPEED + offset * period) % period;
-                    if travelled <= length {
-                        // Fade in and out at the ends rather than popping.
-                        let edge = (travelled.min(length - travelled) / 10.0).clamp(0.0, 1.0);
-                        let centre = at(link.at(travelled));
-                        dot(window, centre, 5.0, self.accent.opacity(0.22 * edge));
-                        dot(window, centre, 2.4, self.accent.opacity(edge));
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn dot(window: &mut Window, centre: Point<Pixels>, radius: f32, colour: Hsla) {
-    let bounds = Bounds::new(
-        point(centre.x - px(radius), centre.y - px(radius)),
-        size(px(radius * 2.0), px(radius * 2.0)),
+fn disc(window: &mut Window, centre: Point<Pixels>, radius: f32, ink: Hsla) {
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                centre - point(px(radius), px(radius)),
+                size(px(radius * 2.), px(radius * 2.)),
+            ),
+            ink,
+        )
+        .corner_radii(px(radius)),
     );
-    window.paint_quad(fill(bounds, colour).corner_radii(px(radius)));
 }
 
-/// Starts fast and settles, like something coming to rest.
-fn ease_out(progress: f32) -> f32 {
-    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(3)
+fn paint_links(window: &mut Window, origin: Point<Pixels>, spokes: &[Spoke], g: Glass, t: f32) {
+    let centre = origin + point(px(X), px(Y));
+    disc(
+        window,
+        centre,
+        28. + t * 45.,
+        g.accent.opacity(0.15 * (1. - t)),
+    );
+    for s in spokes {
+        // Stop before the speaker and label so a line never crosses text.
+        let dx = s.x - X;
+        let dy = s.y - Y;
+        let stop = 1. - (44. / dx.abs()).min(26. / dy.abs());
+        let at = |f: f32| centre + point(px(f * dx), px(f * dy));
+        let mut line = PathBuilder::stroke(px(if s.grouped { 2. } else { 1.25 }));
+        if !s.wired {
+            line = line.dash_array(&[px(3.), px(3.)]);
+        }
+        line.move_to(centre);
+        line.line_to(at(stop));
+        if let Ok(path) = line.build() {
+            window.paint_path(
+                path,
+                if s.grouped {
+                    g.accent_text
+                } else {
+                    g.text_faint.opacity(0.75)
+                },
+            );
+        }
+        if s.playing {
+            let f = (t * 2.).fract();
+            let p = at(0.17 + f * (stop - 0.17));
+            let strength = (f * std::f32::consts::PI).sin();
+            disc(window, p, 5., g.accent.opacity(0.24 * strength));
+            disc(window, p, 2.5, g.accent.opacity(strength));
+        }
+    }
+}
+
+fn section(g: &Glass, name: &str, count: usize, highlight: bool) -> Div {
+    h_flex()
+        .flex_none()
+        .px_4()
+        .h(px(32.))
+        .items_center()
+        .justify_between()
+        .text_size(px(12.))
+        .font_semibold()
+        .text_color(g.text_dim)
+        .when(highlight, |line| {
+            line.bg(g.accent_wash).text_color(g.accent_text)
+        })
+        .child(name.to_owned())
+        .child(count.to_string())
 }
 
 impl PopoverView {
-    /// The map as Mermaid text, on the clipboard.
-    fn copy_mermaid(&mut self, cx: &mut Context<Self>) {
-        let household = self.household.read(cx);
-        let text = diagram::mermaid(household.network(), household.rooms());
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied_at = Some(std::time::Instant::now());
-        cx.notify();
-    }
-
-    /// The button that copies the map, which confirms it has done so.
-    pub(super) fn render_copy_button(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_copy_button(&self, g: &Glass, cx: &mut Context<Self>) -> AnyElement {
         let copied = self
             .copied_at
-            .is_some_and(|copied| copied.elapsed() < COPIED_FOR);
-        glass::pill_button(
+            .is_some_and(|when| when.elapsed() < Duration::from_millis(1600));
+        glass::icon_button(
             "copy-mermaid",
-            if copied { "Copied" } else { "Copy as Mermaid" },
-            glass,
-        )
-        .h(px(26.0))
-        .px_3()
-        .gap_1p5()
-        .text_size(px(12.0))
-        .when(copied, |button| button.text_color(glass.accent_text))
-        .child(
-            Icon::new(if copied {
+            if copied {
                 AppIcon::Check
             } else {
                 AppIcon::Copy
-            })
-            .with_size(px(12.0)),
+            },
+            if copied { "Copied" } else { "Copy as Mermaid" },
+            30.,
+            g,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.copy_mermaid(cx)))
+        .when(copied, |button| button.text_color(g.accent_text))
+        .on_click(cx.listener(|this, _, _, cx| {
+            let home = this.household.read(cx);
+            let text = diagram::mermaid(home.network(), home.rooms());
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            this.copied_at = Some(Instant::now());
+            cx.notify();
+        }))
         .into_any_element()
     }
 
-    pub(super) fn render_map(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
-        let household = self.household.read(cx);
-        let nodes = household.network().to_vec();
-        let diagram = diagram::layout(&nodes, household.rooms());
-        let elapsed = self.map_opened.elapsed().as_secs_f32();
-
-        let scene = Scene {
-            links: diagram
-                .cards
+    pub(super) fn render_room_index(
+        &self,
+        cards: &[Card],
+        g: &Glass,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = v_flex().flex_none();
+        let mut rows = Vec::new();
+        let mut grouped = false;
+        for room in self
+            .household
+            .read(cx)
+            .rooms()
+            .iter()
+            .filter(|room| room.members.len() > 1)
+        {
+            let members = cards
                 .iter()
-                .enumerate()
-                .map(|(order, card)| Link::to_card(card, order))
-                .collect(),
-            elapsed,
-            wired: glass.accent,
-            wireless: glass.text_faint,
-            accent: glass.accent,
-        };
-
-        let cards: Vec<AnyElement> = diagram
-            .cards
-            .iter()
-            .enumerate()
-            .map(|(index, card)| self.render_card_on_map(index, card, elapsed, glass, cx))
-            .collect();
-
-        // The halo around the hub breathes for as long as the map is open.
-        let breath = (elapsed / (HALO_PERIOD * 1.6)).fract();
-
-        div()
-            .relative()
-            .flex_none()
-            .w(px(MAP_WIDTH))
-            .h(px(diagram.height.max(HUB.1 + HUB_RADIUS + 12.0)))
-            // Nothing here moves by itself: this keeps frames coming, and
-            // every frame is drawn for the time it is shown at.
-            .child(div().size_0().with_animation(
-                "map-clock",
-                Animation::new(Duration::from_secs(1)).repeat(),
-                |clock, _| clock,
-            ))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| scene.paint(bounds, window),
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(HUB.0 - HUB_RADIUS * (1.0 + 0.5 * breath)))
-                    .top(px(HUB.1 - HUB_RADIUS * (1.0 + 0.5 * breath)))
-                    .size(px(HUB_RADIUS * 2.0 * (1.0 + 0.5 * breath)))
-                    .rounded_full()
-                    .bg(glass.accent.opacity(0.28 * (1.0 - breath))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(HUB.0 - HUB_RADIUS))
-                    .top(px(HUB.1 - HUB_RADIUS))
-                    .size(px(HUB_RADIUS * 2.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(glass.accent)
-                    .text_color(glass.on_accent)
-                    .shadow(glass::lift(glass.accent.opacity(0.4), px(10.0)))
-                    .child(Icon::new(AppIcon::Network).with_size(px(18.0))),
-            )
-            .child(
-                v_flex()
-                    .absolute()
-                    .left(px(CARD_LEFT))
-                    .top(px(HUB.1 - 15.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_medium()
-                            .text_color(glass.text)
-                            .child("Your network"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(glass.text_dim)
-                            .child(summary(&diagram)),
-                    ),
-            )
-            .children(cards)
-            .into_any_element()
+                .filter(|c| c.grouped_with > 0 && room.contains(&c.id))
+                .collect::<Vec<_>>();
+            if members.is_empty() {
+                continue;
+            }
+            grouped = true;
+            rows.push((
+                if room.transport.is_active() {
+                    "Playing together"
+                } else {
+                    "Grouped rooms"
+                },
+                members,
+                true,
+            ));
+        }
+        for (kind, name) in [
+            (Kind::Room, if grouped { "Other rooms" } else { "Rooms" }),
+            (Kind::Equipment, "Equipment"),
+        ] {
+            let members = cards
+                .iter()
+                .filter(|c| c.kind == kind && c.grouped_with == 0)
+                .collect::<Vec<_>>();
+            if !members.is_empty() {
+                rows.push((name, members, false));
+            }
+        }
+        for (name, members, active) in rows {
+            body = body.child(section(g, name, members.len(), active));
+            for card in members {
+                body = body.child(self.room_row(card, false, g, cx));
+            }
+        }
+        body.into_any_element()
     }
 
-    /// One room: its name and link, and inside it, the speakers it is made of.
-    fn render_card_on_map(
+    fn room_row(
         &self,
-        index: usize,
         card: &Card,
-        elapsed: f32,
-        glass: &Glass,
+        selected: bool,
+        g: &Glass,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Each card fades up into place just after its link reaches it.
-        let shown = ease_out((elapsed - 0.2 - index as f32 * STAGGER) / 0.35);
-        let halo = (elapsed / HALO_PERIOD + index as f32 * 0.17).fract();
-        let single = card.parts.is_empty();
-        let hover = glass.control_hover;
         let id = card.id.clone();
-
-        // The speakers, row by row. A pair shares its row.
-        let rows = card
-            .parts
-            .iter()
-            .map(|part| part.row + 1)
-            .max()
-            .unwrap_or(0);
-        let part_rows: Vec<AnyElement> = (0..rows)
-            .map(|row| {
-                h_flex()
-                    .flex_none()
-                    .gap(px(diagram::PART_GAP))
-                    .h(px(diagram::PART_HEIGHT))
-                    .children(
-                        card.parts
-                            .iter()
-                            .filter(|part| part.row == row)
-                            .map(|part| self.render_part(part, card.playing, halo, glass, cx)),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-
-        v_flex()
-            .absolute()
-            .left(px(CARD_LEFT + 8.0 * (1.0 - shown)))
-            .top(px(card.top))
-            .w(px(MAP_WIDTH - CARD_LEFT))
-            .h(px(card.height))
-            // Never quite invisible: a card can be clicked from the first
-            // frame, without waiting for its entrance to play out.
-            .opacity(shown.max(0.02))
-            .rounded(px(13.0))
-            .border_1()
-            .border_color(if card.playing {
-                glass.accent.opacity(0.4)
+        let multi = !card.parts.is_empty();
+        let hover = g.control_hover;
+        let muted = g.text_dim;
+        let summary = if multi {
+            let missing = card.parts.iter().filter(|p| p.missing).count();
+            let status = if missing > 0 {
+                format!(" · {missing} offline")
             } else {
-                glass.panel_edge
-            })
-            .bg(if card.playing {
-                glass.accent_wash
-            } else {
-                glass.panel
-            })
-            .child(
-                h_flex()
-                    .id(SharedString::from(format!("map-node-{}", card.id)))
-                    .role(Role::Button)
-                    .aria_label(format!("Details for {}, {}", card.title, card.detail))
-                    .test_support()
-                    .flex_none()
-                    .h(px(diagram::HEADER_HEIGHT))
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .rounded(px(12.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // A room of several speakers opens all of them.
-                        if single {
-                            this.open_speaker(&id, window, cx);
-                        } else {
-                            this.open_room(&id, window, cx);
-                        }
-                    }))
-                    // A room of one speaker shows it here; a room of several
-                    // shows them in the boxes beneath.
-                    .when(single, |header| {
-                        header.child(icon_with_halo(
-                            &card.model,
-                            24.0,
-                            card.playing,
-                            false,
-                            halo,
-                            glass,
-                        ))
-                    })
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .when(!single, |text| text.pl_1())
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .font_medium()
-                                    .text_color(glass.text)
-                                    .child(card.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(glass.text_dim)
-                                    .child(card.detail.clone()),
-                            ),
-                    )
-                    .when(card.grouped_with > 0, |header| {
-                        header.child(
-                            div()
-                                .flex_none()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_full()
-                                .bg(glass.accent.opacity(0.18))
-                                .text_size(px(10.5))
-                                .text_color(glass.accent_text)
-                                .child(format!(
-                                    "{} {}",
-                                    if card.playing {
-                                        "Playing with"
-                                    } else {
-                                        "Grouped with"
-                                    },
-                                    card.grouped_with
-                                )),
-                        )
-                    }),
-            )
-            .when(!single, |body| {
-                body.child(
-                    v_flex()
-                        .gap(px(diagram::PART_GAP))
-                        .px(px(diagram::CARD_PADDING))
-                        .children(part_rows),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// One speaker inside a room's card.
-    fn render_part(
-        &self,
-        part: &Part,
-        playing: bool,
-        halo: f32,
-        glass: &Glass,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let hover = glass.control_hover;
-        let id = part.id.clone();
-        let half = part.span != Span::Full;
-
+                String::new()
+            };
+            format!("{} devices{status} · {}", card.parts.len(), card.detail)
+        } else {
+            card.detail.clone()
+        };
         h_flex()
-            .id(SharedString::from(format!("map-node-{}-part", part.id)))
-            .role(Role::Button)
-            .aria_label(format!("Details for {}, {}", part.title, part.detail))
+            .id(SharedString::from(format!("map-node-{id}")))
             .test_support()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .role(Role::Button)
+            .aria_label(format!("Details for {}, {summary}", card.title))
+            .flex_none()
+            .w_full()
+            .h(px(52.))
+            .px_4()
+            .gap_3()
             .items_center()
-            .gap_2()
-            .px_2()
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(glass.panel_edge)
-            // A speaker that is not answering is drawn as an empty outline.
-            .when(!part.missing, |tile| tile.bg(glass.control))
-            .when(part.missing, |tile| tile.border_dashed())
+            .border_t_1()
+            .border_color(g.divider)
+            .when(selected, |row| row.bg(g.panel))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.open_speaker(&id, window, cx)))
-            .child(icon_with_halo(
-                &part.model,
-                18.0,
-                playing && !part.missing,
-                part.missing,
-                // The two of a pair pulse a beat apart.
-                (halo
-                    + if part.span == Span::RightHalf {
-                        0.5
-                    } else {
-                        0.0
-                    })
-                .fract(),
-                glass,
-            ))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if multi {
+                    this.open_room(&id, window, cx);
+                } else {
+                    this.open_speaker(&id, window, cx);
+                }
+            }))
+            .child(speaker_icon(&card.model, 26.).text_color(if card.playing {
+                g.accent_text
+            } else {
+                muted
+            }))
             .child(
                 v_flex()
                     .flex_1()
@@ -499,123 +246,290 @@ impl PopoverView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(if part.missing {
-                                glass.text_dim
-                            } else {
-                                glass.text
-                            })
-                            .child(part.title.clone()),
+                            .font_semibold()
+                            .text_size(px(14.))
+                            .child(card.title.clone()),
                     )
-                    .when(!half || !part.detail.is_empty(), |text| {
-                        text.child(
-                            div()
-                                .truncate()
-                                .text_size(px(10.0))
-                                .text_color(glass.text_dim)
-                                .child(part.detail.clone()),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(muted)
+                            .text_size(px(11.))
+                            .child(summary),
+                    ),
+            )
+            .when(card.playing, |row| {
+                row.child(player::levels(0, g.accent_text))
+            })
+            .when(selected && card.grouped_with > 0, |row| {
+                row.child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(11.))
+                        .text_color(g.accent_text)
+                        .child(Icon::new(AppIcon::Link).with_size(px(13.)))
+                        .child(format!("+{}", card.grouped_with)),
+                )
+            })
+            .child(
+                Icon::new(AppIcon::Forward)
+                    .with_size(px(13.))
+                    .text_color(muted),
             )
             .into_any_element()
     }
 
-    /// What the lines mean.
-    pub(super) fn render_map_legend(&self, glass: &Glass, has_groups: bool) -> impl IntoElement {
-        let entry = |swatch: gpui_kit::Div, label: &'static str| {
-            h_flex().items_center().gap_1p5().child(swatch).child(
+    pub(super) fn render_orbit(
+        &self,
+        cards: &[Card],
+        g: &Glass,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let index = cards
+            .iter()
+            .position(|c| self.orbit_room.as_ref() == Some(&c.id))
+            .or_else(|| cards.iter().take(PAGE).position(|c| c.playing))
+            .unwrap_or(0);
+        let current = &cards[index];
+        let page = index / PAGE;
+        let visible = &cards[page * PAGE..cards.len().min((page + 1) * PAGE)];
+        let width = node_width(visible.len());
+        let mut spokes = Vec::new();
+        let mut buttons = Vec::new();
+        for (i, c) in visible.iter().enumerate() {
+            let (x, y) = position(i, visible.len());
+            spokes.push(Spoke {
+                x,
+                y,
+                wired: c.wired,
+                playing: c.playing,
+                grouped: c.grouped_with > 0,
+            });
+            let id = c.id.clone();
+            let active = c.id == current.id;
+            let hover = g.control_hover;
+            buttons.push(
+                v_flex()
+                    .id(SharedString::from(format!("orbit-{id}")))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("Select {}, {}", c.title, c.detail))
+                    .absolute()
+                    .left(px(x - width / 2.))
+                    .top(px(y - 23.))
+                    .w(px(width))
+                    .h(px(46.))
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .rounded(g.radius(11.))
+                    .when(active, |button| {
+                        button.bg(g.accent_wash).border_1().border_color(g.accent)
+                    })
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.orbit_room = Some(id.clone());
+                        cx.notify();
+                    }))
+                    .child(speaker_icon(&c.model, 22.).text_color(if c.playing {
+                        g.accent_text
+                    } else {
+                        g.text_dim
+                    }))
+                    .child(
+                        div()
+                            .max_w(px(width - 6.))
+                            .truncate()
+                            .text_size(px(if g.layout == crate::settings::Layout::Skin98 {
+                                10.
+                            } else {
+                                11.
+                            }))
+                            .font_medium()
+                            .child(c.title.clone()),
+                    ),
+            );
+        }
+        let ink = *g;
+        let mut orbit = div().relative().w_full().h(px(2. * Y)).flex_none();
+        for radius in [36., 72., 108.] {
+            orbit = orbit.child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(glass.text_faint)
-                    .child(label),
-            )
-        };
-        let line =
-            |colour: Hsla, height: f32| div().w(px(14.0)).h(px(height)).rounded_full().bg(colour);
-
-        h_flex()
-            .flex_none()
-            .gap_3()
-            .px_1()
-            .child(entry(line(glass.accent, 2.0), "Ethernet"))
-            .child(entry(
-                h_flex()
-                    .gap(px(2.0))
-                    .children((0..3).map(|_| line(glass.text_faint, 1.5).w(px(3.0)))),
-                "Wireless",
+                    .absolute()
+                    .left(px(X - radius))
+                    .top(px(Y - radius))
+                    .size(px(2. * radius))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(g.divider.opacity(0.65)),
+            );
+        }
+        let spokes = std::sync::Arc::new(spokes);
+        orbit = orbit
+            .child(div().absolute().inset_0().with_animation(
+                "orbit-signal",
+                Animation::new(Duration::from_millis(2700)).repeat(),
+                move |layer, t| {
+                    let spokes = spokes.clone();
+                    layer.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                paint_links(window, bounds.origin, &spokes, ink, t)
+                            },
+                        )
+                        .size_full(),
+                    )
+                },
             ))
-            .when(has_groups, |legend| {
-                legend.child(entry(
-                    div()
-                        .w(px(14.0))
-                        .h(px(8.0))
-                        .rounded_full()
-                        .bg(glass.accent.opacity(0.3)),
-                    "Grouped",
-                ))
-            })
+            .child(
+                h_flex()
+                    .absolute()
+                    .left(px(X - 22.))
+                    .top(px(Y - 22.))
+                    .size(px(44.))
+                    .justify_center()
+                    .items_center()
+                    .rounded(g.radius(22.))
+                    .bg(g.accent)
+                    .text_color(g.on_accent)
+                    .shadow(glass::lift(g.accent.opacity(0.35), px(12.)))
+                    .child(Icon::new(AppIcon::Network).with_size(px(22.))),
+            )
+            .children(buttons);
+        let mut body = v_flex().flex_none().child(orbit);
+        let pages = cards.len().div_ceil(PAGE);
+        if pages > 1 {
+            let mut nav = h_flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_size(px(12.));
+            for (direction, next) in [(page + pages - 1) % pages, (page + 1) % pages]
+                .into_iter()
+                .enumerate()
+            {
+                let id = cards[next * PAGE].id.clone();
+                let (key, icon, label) = if direction == 0 {
+                    ("orbit-back", AppIcon::Back, "Previous rooms")
+                } else {
+                    ("orbit-next", AppIcon::Forward, "Next rooms")
+                };
+                nav = nav.child(glass::icon_button(key, icon, label, 26., g).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.orbit_room = Some(id.clone());
+                        cx.notify();
+                    }),
+                ));
+                if direction == 0 {
+                    nav = nav.child(format!("{} / {pages}", page + 1));
+                }
+            }
+            body = body.child(nav);
+        }
+        let legend =
+            h_flex()
+                .flex_none()
+                .justify_center()
+                .items_center()
+                .h(px(26.))
+                .gap_3()
+                .text_size(px(11.))
+                .text_color(g.text_dim)
+                .children(
+                    [
+                        ("Wi-Fi", true, g.text_dim),
+                        ("Ethernet", false, g.text_dim),
+                        ("Grouped", true, g.accent_text),
+                    ]
+                    .map(|(label, dashed, color)| {
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(h_flex().gap(px(2.)).children(
+                                (0..if dashed { 3 } else { 1 }).map(|_| {
+                                    div()
+                                        .h(px(2.))
+                                        .w(px(if dashed { 4. } else { 16. }))
+                                        .bg(color)
+                                }),
+                            ))
+                            .child(label)
+                    }),
+                );
+        body = body
+            .child(legend)
+            .child(self.room_row(current, true, g, cx));
+        for part in &current.parts {
+            let id = part.id.clone();
+            let hover = g.control;
+            let link = part.detail.clone();
+            let model = part.model.strip_prefix("Sonos ").unwrap_or(&part.model);
+            body = body.child(
+                h_flex()
+                    .id(SharedString::from(format!("map-node-{id}-part")))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("{}, {}, {link}", part.title, model))
+                    .flex_none()
+                    .h(px(32.))
+                    .px_4()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_speaker(&id, window, cx)),
+                    )
+                    .child(speaker_icon(&part.model, 20.).text_color(g.text_dim))
+                    .child(div().font_medium().child(part.title.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(g.text_dim)
+                            .child(model.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_color(if part.missing { g.danger } else { g.text_dim })
+                            .text_size(px(11.))
+                            .child(link),
+                    )
+                    .child(
+                        Icon::new(AppIcon::Forward)
+                            .with_size(px(12.))
+                            .text_color(g.text_faint),
+                    ),
+            );
+        }
+        body.into_any_element()
     }
 }
 
-/// A speaker's drawing, giving off a ring that swells and fades while it plays.
-fn icon_with_halo(
-    model: &str,
-    size: f32,
-    playing: bool,
-    missing: bool,
-    halo: f32,
-    glass: &Glass,
-) -> impl IntoElement {
-    let tile = size + 4.0;
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(tile))
-        .when(playing, |icon| {
-            let reach = tile * (0.7 + 0.7 * halo);
-            let inset = (tile - reach) / 2.0;
-            icon.child(
-                div()
-                    .absolute()
-                    .left(px(inset))
-                    .top(px(inset))
-                    .size(px(reach))
-                    .rounded_full()
-                    .bg(glass.accent.opacity(0.3 * (1.0 - halo))),
-            )
-        })
-        .child(speaker_icon(model, size).text_color(if playing {
-            glass.accent_text
-        } else if missing {
-            glass.text_faint
-        } else {
-            glass.text_dim
-        }))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn summary(diagram: &Diagram) -> String {
-    let rooms = diagram
-        .cards
-        .iter()
-        .filter(|card| card.kind == Kind::Room)
-        .count();
-    let wired = diagram.cards.iter().filter(|card| card.wired).count();
-    format!(
-        "{rooms} {} · {} devices · {wired} on Ethernet",
-        if rooms == 1 { "room" } else { "rooms" },
-        diagram.devices()
-    )
-}
-
-/// Whether the map has anything to say about groups, for the legend.
-pub(super) fn has_groups(cx: &App, view: &PopoverView) -> bool {
-    view.household
-        .read(cx)
-        .rooms()
-        .iter()
-        .any(|room| room.is_grouped())
+    #[test]
+    fn orbit_hit_areas_are_separate_and_inside_the_map() {
+        for count in 1..=PAGE {
+            let width = node_width(count);
+            for i in 0..count {
+                let (x, y) = position(i, count);
+                assert!((width / 2. ..=2. * X - width / 2.).contains(&x));
+                assert!((23. ..=2. * Y - 23.).contains(&y));
+                for other in 0..i {
+                    let (u, v) = position(other, count);
+                    assert!(
+                        (u - x).abs() >= width || (v - y).abs() >= 46.,
+                        "{i} overlaps {other} with {count} nodes"
+                    );
+                }
+            }
+        }
+    }
 }

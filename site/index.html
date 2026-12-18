@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://sonibar.app/">
 <meta property="og:title" content="Sonibar: Sonos controls in your menu bar">
-<meta property="og:description" content="Every room, one click away. A tray-only Sonos controller for macOS, Windows and Linux, in twelve themes.">
+<meta property="og:description" content="Every room, one click away. A tray-only Sonos controller for macOS, Windows and Linux, in seven app styles and twelve colour themes.">
 <meta property="og:image" content="https://sonibar.app/logo.png">
 <meta name="twitter:card" content="summary">
 <!-- theme.css and theme.js are written from the app's own themes by
@@ -247,46 +247,69 @@ input[type="range"].quiet { --fill: var(--text-faint); }
 .media .t b { font-size: 13px; font-weight: 500; }
 .media .t span { font-size: 11px; color: var(--text-dim); }
 .media .go { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--control); font-size: 11px; }
-.toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 12px 8px; }
-.toolbar .seg { width: 132px; grid-template-columns: 1fr 1fr; gap: 4px; }
-
-.map { position: relative; width: 348px; max-width: 100%; }
-.map svg { position: absolute; left: 0; top: 0; width: 348px; height: 100%; overflow: visible; }
-.hub { position: absolute; left: 8px; top: 8px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 18px; box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent); }
-.hub::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: breathe 2.9s linear infinite; z-index: -1; }
-@keyframes breathe { from { transform: scale(1); opacity: .28; } to { transform: scale(1.5); opacity: 0; } }
-.hubtext { position: absolute; left: 58px; top: 11px; }
-.hubtext b { display: block; font-size: 13px; font-weight: 500; }
-.hubtext span { font-size: 11px; color: var(--text-dim); }
-.mcard { position: absolute; left: 58px; right: 0; border-radius: 13px; border: 1px solid var(--panel-edge); background: var(--panel); animation: mapin .35s cubic-bezier(.2, .8, .2, 1) both; }
-.mcard.playing { background: var(--accent-wash); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-@keyframes mapin { from { opacity: 0; transform: translateX(8px); } }
-.settled .mcard, .settled .mlink { animation: none !important; }
-.mhead { display: flex; align-items: center; gap: 8px; width: 100%; height: 46px; padding: 0 8px; border-radius: 12px; text-align: left; }
-.mhead:hover, .part:hover { background: var(--control-hover); }
-.mhead .t, .part .t { flex: 1; min-width: 0; }
-.mhead.multi .t { padding-left: 4px; }
-.mhead b, .mhead .t span, .part b, .part .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mhead b { font-size: 13px; font-weight: 500; }
-.mhead .t span { font-size: 10.5px; color: var(--text-dim); }
-.badge { flex: none; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 10.5px; }
-.parts { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
-.prow { display: flex; gap: 6px; height: 34px; }
-.part { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 8px; border-radius: 9px; border: 1px solid var(--panel-edge); background: var(--control); text-align: left; }
-.part.missing { background: none; border-style: dashed; }
-.part.missing b { color: var(--text-dim); }
-.part b { font-size: 12px; font-weight: 500; }
-.part .t span { font-size: 10px; color: var(--text-dim); }
-.spk { position: relative; display: grid; place-items: center; flex: none; width: calc(var(--s) + 4px); height: calc(var(--s) + 4px); font-size: var(--s); color: var(--text-dim); }
-.spk.missing { color: var(--text-faint); }
-.spk.on { color: var(--accent); }
-.spk.on::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: halo 1.8s linear infinite; animation-delay: var(--hd, 0s); }
-@keyframes halo { from { transform: scale(.7); opacity: .3; } to { transform: scale(1.4); opacity: 0; } }
-.legend { display: flex; gap: 12px; padding: 12px 4px 0; font-size: 10.5px; color: var(--text-faint); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; background: var(--accent); }
-.legend i.w { height: 0; border-top: 1.5px dashed var(--text-faint); background: none; }
-.legend i.g { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+/* Network views share the active style's controls and palette. */
+.net-switch { flex: none; margin: 0 12px; }
+.net-switch button { border-radius: var(--radius,8px); }
+.net-summary,.net-section { display: flex; flex: none; align-items: center; justify-content: space-between; height: 35px; padding: 0 16px; font-size: 11px; color: var(--text-dim); }
+.net-summary span { font-size: 10px; }
+.net-summary { border-bottom: 1px solid var(--divider); }
+.net-summary b { font-weight: 500; color: var(--text); }
+.net-section { font-size: 12px; font-weight: 600; }
+.net-section.active { color: var(--accent-text); background: var(--accent-wash); }
+.net-section .pill { height: 24px; font-size: 11px; }
+.network-body { padding-bottom: 10px; text-align: left; }
+.orbit { height: 260px; position: relative; background: repeating-radial-gradient(circle,transparent 0 35px,var(--divider) 36px,transparent 37px); }
+.orbit svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.orbit path { stroke: var(--text-faint); stroke-width: 1.25; }
+.orbit circle { fill: var(--accent); }
+.orbit path.together { stroke: var(--accent-text); stroke-width: 2; }
+.hub,.satellite { position: absolute; transform: translate(-50%,-50%); display: flex; justify-content: center; align-items: center; }
+.hub { left: 50%; top: 50%; width: 44px; height: 44px; border-radius: var(--radius,50%); background: var(--accent); color: var(--on-accent); font-size: 22px; box-shadow: 0 2px 10px var(--accent-wash); }
+.hub::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: hub-pulse 2.7s linear infinite; z-index: -1; }
+@keyframes hub-pulse { from { transform: scale(1); opacity: .24; } to { transform: scale(2.8); opacity: 0; } }
+.orbit .satellite { height: 46px; width: 27%; flex-direction: column; gap: 2px; border-radius: var(--radius,11px); font-size: 11px; font-weight: 500; }
+.satellite .i { font-size: 22px; color: var(--text-dim); }
+.satellite span { max-width: 96%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.satellite[aria-pressed=true] { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent); }
+.satellite[aria-pressed=true] .i { color: var(--accent-text); }
+.legend { display: flex; align-items: center; justify-content: center; gap: 6px; height: 26px; font-size: 11px; color: var(--text-dim); }
+.legend i { margin-left: 6px; width: 14px; border-top: 1.5px dashed; }
+.legend .wired { border-top-style: solid; }
+.legend .together { border-color: var(--accent-text); border-width: 2px; }
+.net-room,.net-unit { display: flex; align-items: center; gap: 10px; padding: 0 16px; width: 100%; text-align: left; }
+.net-room { height: 52px; border-top: 1px solid var(--divider); }
+.net-room.selected { background: var(--panel); }
+.net-unit { font-size: 12px; height: 32px; color: var(--text-dim); }
+.net-unit b { color: var(--text); font-weight: 500; }
+.net-unit span:nth-of-type(2) { font-size: 11px; }
+.net-unit .offline { color: var(--danger); }
+.net-room > .i:first-child { font-size: 26px; color: var(--text-dim); }
+.net-unit > .i:first-child { font-size: 20px; }
+.net-room > .i:last-child,.net-unit > .i:last-child { transform: rotate(180deg); color: var(--text-faint); font-size: 12px; }
+.net-info,.net-unit span:first-of-type { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.net-info b,.net-info small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.net-info b { font-size: 14px; font-weight: 600; }
+.net-info small { font-size: 11px; color: var(--text-dim); }
+.net-link { display: flex; gap: 4px; align-items: center; color: var(--accent-text); }
+.spectrum { display: flex; align-items: end; gap: 4px; padding: 6px 12px; }
+.spectrum button { flex: 1; padding: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: var(--radius,10px); font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.spectrum b { font-size: 13px; }
+.spectrum small { font-weight: 400; font-size: 10px; }
+.spectrum i { width: 34px; border-radius: var(--radius,4px); background: var(--text-faint); opacity: .58; animation: signal-rise .32s ease-out; transform-origin: bottom; }
+@keyframes signal-rise { from { transform: scaleY(.1); } }
+.spectrum [aria-pressed=true] { color: var(--accent-text); background: var(--accent-wash); }
+.spectrum [aria-pressed=true] i { opacity: 1; background: var(--accent); }
+.network-body button:hover { background-color: var(--control-hover); }
+.net-list { display: flex; flex-direction: column; padding: 8px 12px; gap: 8px; }
+.styled .net-list { padding: 0; gap: 0; }
+.styled .net-list .node { border: 0; border-radius: 0; border-top: 1px solid var(--divider); box-shadow: none; background: transparent; }
+@media(max-width:390px) {
+  .net-summary,.net-unit { padding-inline: 9px; font-size: 10px; }
+  .net-unit { gap: 6px; }
+  .spectrum { padding-inline: 4px; }
+  .orbit .satellite { font-size: 10px; }
+}
+@media(prefers-reduced-motion:reduce) { .orbit circle { display: none; } .spectrum i { animation: none; } }
 
 .node { display: flex; flex-direction: column; }
 .nhead { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 13px; text-align: left; width: 100%; }
@@ -436,10 +459,11 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
 }
 @media (max-width: 560px) { .wrap { padding: 0 16px; } }
 @media (prefers-reduced-motion: reduce) {
-  .marquee span, .record .label, .tv .screen, .hub::before, .spk.on::before, .mcard, .spin { animation: none; }
+  .marquee span, .record .label, .tv .screen, .hub::before, .spin { animation: none; }
   .popover { transition: none; }
 }
 </style>
+<link rel="stylesheet" href="players.css">
 </head>
 <body>
 
@@ -454,6 +478,13 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
           <button class="btn ghost" id="change-theme"><i class="i" style="--i:url(icons/gear-six.svg)"></i>Change theme</button>
           <button class="btn ghost" id="shuffle-theme" title="Pick another theme at random"><i class="i" style="--i:url(icons/shuffle.svg)"></i>Shuffle</button>
         </div>
+      </div>
+      <div class="try-styles">
+        <div class="preview-heading">
+          <h2>Try the seven styles</h2>
+          <button id="preview-network" aria-controls="view"><i class="i" style="--i:url(icons/wifi-high.svg)"></i><span>Explore Network</span></button>
+        </div>
+        <div class="style-picker" role="group" aria-label="Preview a player style"></div>
       </div>
     </div>
 
@@ -473,7 +504,9 @@ footer { height: 64px; font-size: 12.5px; color: rgb(255 255 255 / .65); }
             <div class="titles"><div class="name">Settings</div></div>
           </div>
           <div class="settings">
-            <div class="label">Theme</div>
+            <div class="label">App style</div>
+            <div class="style-picker" role="group" aria-label="App style"></div>
+            <div class="label">Colour theme</div>
             <div class="tiles" role="radiogroup" aria-label="Theme" data-themes></div>
             <div class="label" style="padding-top:8px">Appearance</div>
             <div class="panel appearance">

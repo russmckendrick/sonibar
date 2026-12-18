@@ -78,6 +78,77 @@ const SYSTEM_DARK: Palette = Palette {
     on_accent: 0x1C1C1E,
 };
 
+// Each app style supplies its display colours and the base material
+// that Glass tints with the user's colour theme across all pages.
+pub(crate) const SUNSET: Palette = Palette {
+    dark: true,
+    background: 0x1A1322,
+    surface: 0x382C40,
+    text: 0xFFF7FA,
+    accent: 0xFFA37E,
+    on_accent: 0x25132A,
+};
+pub(crate) const TWILIGHT: Palette = Palette {
+    dark: true,
+    background: 0x10132E,
+    surface: 0x32325A,
+    text: 0xFFF9FF,
+    accent: 0xBAB8FF,
+    on_accent: 0x151135,
+};
+pub(crate) const AURORA: Palette = Palette {
+    dark: true,
+    background: 0x061820,
+    surface: 0x133946,
+    text: 0xEDFCFF,
+    accent: 0x60F4CD,
+    on_accent: 0x08272D,
+};
+pub(crate) const LABEL: Palette = Palette {
+    dark: false,
+    background: 0xF9EACD,
+    surface: 0xE6D7BA,
+    text: 0x262029,
+    accent: 0xA23C23,
+    on_accent: 0xFFF4DD,
+};
+pub(crate) const NEON: Palette = Palette {
+    dark: true,
+    background: 0x100A26,
+    surface: 0x302057,
+    text: 0xFFF3FF,
+    accent: 0x5DFBFF,
+    on_accent: 0x0A1230,
+};
+pub(crate) const MAGENTA: Palette = Palette {
+    accent: 0xFF65CF,
+    ..NEON
+};
+pub(crate) const DECK: Palette = Palette {
+    dark: true,
+    background: 0x30312F,
+    surface: 0x575855,
+    text: 0xF6F5EF,
+    accent: 0xFF793E,
+    on_accent: 0x211713,
+};
+pub(crate) const STEEL: Palette = Palette {
+    dark: true,
+    background: 0x262736,
+    surface: 0x50546C,
+    text: 0xF1F1FC,
+    accent: 0xFFBF52,
+    on_accent: 0x181927,
+};
+pub(crate) const PHOSPHOR: Palette = Palette {
+    dark: true,
+    background: 0x080F11,
+    surface: 0x15302A,
+    text: 0x72FF80,
+    accent: 0x72FF80,
+    on_accent: 0x0A1310,
+};
+
 impl ThemeId {
     pub fn name(self) -> &'static str {
         match self {
@@ -249,6 +320,16 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn player_text_and_controls_contrast_with_their_material() {
+        for palette in [
+            SUNSET, LABEL, NEON, MAGENTA, DECK, STEEL, PHOSPHOR, TWILIGHT, AURORA,
+        ] {
+            assert!(contrast(palette.text, palette.background) >= 4.5);
+            assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
+        }
     }
 
     #[test]

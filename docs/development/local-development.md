@@ -112,7 +112,11 @@ line to the list there.
 
 ## The web page
 
-`site/` is the project's web page. `site/theme.css` and `site/theme.js` are
+`site/` is the project's web page. The app shares the illustrations in
+`site/players/` with the interactive preview. Run a local HTTP server
+from `site/` to test style changes, including the album picker.
+
+`site/theme.css` and `site/theme.js` are
 written from the app's own themes and are not committed:
 
 ```bash

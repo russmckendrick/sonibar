@@ -1,5 +1,4 @@
-//! The network map: where each room and speaker goes in the picture, and the
-//! same picture as Mermaid text.
+//! A common room inventory for Orbit and Room index, and Mermaid export.
 //!
 //! This is a logical map. It shows what the household reports: which
 //! speakers are rooms, what is bonded to them, how each is linked, and which
@@ -9,35 +8,12 @@
 use crate::model::{self, Room, SpeakerId};
 use crate::network::{self, NetworkNode, Role};
 
-/// Height of a card's header: the room's name and how it is linked.
-pub const HEADER_HEIGHT: f32 = 46.0;
-/// Height of one speaker's box inside a card.
-pub const PART_HEIGHT: f32 = 34.0;
-/// Space between the boxes in a card, and around them.
-pub const PART_GAP: f32 = 6.0;
-pub const CARD_PADDING: f32 = 8.0;
-/// Space between cards.
-const GAP: f32 = 8.0;
-/// Where the first card starts, leaving room for the hub above it.
-const TOP: f32 = 62.0;
-/// Space under the last card.
-const BOTTOM: f32 = 12.0;
-
 /// What a card stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Room,
     /// Network equipment, such as a Boost.
     Equipment,
-}
-
-/// How much of a card's width a speaker's box takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Span {
-    Full,
-    /// The left or right half of a row shared with the speaker's partner.
-    LeftHalf,
-    RightHalf,
 }
 
 /// One speaker inside a room's card.
@@ -48,9 +24,6 @@ pub struct Part {
     pub title: String,
     pub detail: String,
     pub model: String,
-    pub span: Span,
-    /// Which row of the card the box is on, counting from 0.
-    pub row: usize,
     /// Whether the room lists this speaker but it is not answering.
     pub missing: bool,
 }
@@ -70,30 +43,11 @@ pub struct Card {
     pub grouped_with: usize,
     /// The speakers in the room, when there is more than one.
     pub parts: Vec<Part>,
-    /// Where the card's top edge is, and how tall it is.
-    pub top: f32,
-    pub height: f32,
-}
-
-impl Card {
-    /// The vertical centre of the header, where the card's link arrives.
-    pub fn anchor(&self) -> f32 {
-        self.top + HEADER_HEIGHT / 2.0
-    }
-
-    fn rows(&self) -> usize {
-        self.parts
-            .iter()
-            .map(|part| part.row + 1)
-            .max()
-            .unwrap_or(0)
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Diagram {
     pub cards: Vec<Card>,
-    pub height: f32,
 }
 
 impl Diagram {
@@ -103,44 +57,14 @@ impl Diagram {
     }
 }
 
-/// Lays out the map for a household.
-///
-/// Each room is a card. A room made of several speakers shows them inside:
-/// the two of a stereo pair side by side as left and right, likewise a pair
-/// of surrounds, with a soundbar above them and a subwoofer beneath.
+/// Group devices under their owner and order the speakers within each room.
 pub fn layout(nodes: &[NetworkNode], rooms: &[Room]) -> Diagram {
     let mut nodes = nodes.to_vec();
     network::sort(&mut nodes);
 
     let short_link = |node: &NetworkNode| node.link().replace("channel", "ch");
     let model_of = |node: &NetworkNode| node.model.clone().unwrap_or_default();
-    let part = |node: &NetworkNode, title: String, span: Span, row: usize| {
-        let model = model_of(node);
-        // "Sonos Play:5" says nothing "Play:5" does not, and boxes are narrow.
-        let short_model = model.strip_prefix("Sonos ").unwrap_or(&model);
-        let detail = match span {
-            _ if node.missing => node.link(),
-            Span::Full => [short_model, short_link(node).as_str()]
-                .into_iter()
-                .filter(|piece| !piece.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · "),
-            Span::LeftHalf | Span::RightHalf if short_model.is_empty() => short_link(node),
-            Span::LeftHalf | Span::RightHalf => short_model.to_owned(),
-        };
-        Part {
-            id: node.id.clone(),
-            title,
-            detail,
-            model,
-            span,
-            row,
-            missing: node.missing,
-        }
-    };
-
     let mut cards: Vec<Card> = Vec::new();
-    let mut top = TOP;
     // Everything that is not bonded to a speaker on the map gets a card.
     let heads = nodes.iter().filter(|node| {
         node.bonded_to
@@ -158,58 +82,37 @@ pub fn layout(nodes: &[NetworkNode], rooms: &[Room]) -> Diagram {
             .iter()
             .filter(|other| other.bonded_to.as_ref() == Some(&node.id))
             .collect();
-        let with_role = |role: Role| {
-            std::iter::once(node)
-                .chain(bonded.iter().copied())
-                .find(|speaker| speaker.role == Some(role))
-        };
-
-        let mut parts: Vec<Part> = Vec::new();
+        // The main speaker can itself be one side of a pair. Keep every
+        // device once, even for an incomplete pair or a room with two subs.
+        let mut parts = Vec::new();
         if !bonded.is_empty() {
-            let mut row = 0;
-            let mut placed: Vec<&SpeakerId> = Vec::new();
-            // A room's own speaker with no side of its own carries the front
-            // of the room: the soundbar in a home theatre.
-            if node.role.is_none() {
-                let title = if bonded.iter().any(|speaker| {
-                    matches!(speaker.role, Some(Role::SurroundLeft | Role::SurroundRight))
-                }) {
-                    "Soundbar"
-                } else {
-                    "Main speaker"
+            let theatre = bonded
+                .iter()
+                .any(|n| matches!(n.role, Some(Role::SurroundLeft | Role::SurroundRight)));
+            let mut members = std::iter::once(node).chain(bonded).collect::<Vec<_>>();
+            members.sort_by_key(|n| match n.role {
+                None if n.id == node.id => 0,
+                Some(Role::Left) => 1,
+                Some(Role::Right) => 2,
+                Some(Role::SurroundLeft) => 3,
+                Some(Role::SurroundRight) => 4,
+                Some(Role::Sub) => 5,
+                None => 6,
+            });
+            for n in members {
+                let title = match n.role {
+                    Some(role) => role.name(),
+                    None if n.id != node.id => "Bonded",
+                    None if theatre => "Soundbar",
+                    None => "Main speaker",
                 };
-                parts.push(part(node, title.to_owned(), Span::Full, row));
-                placed.push(&node.id);
-                row += 1;
-            }
-            for (left, right) in [
-                (Role::Left, Role::Right),
-                (Role::SurroundLeft, Role::SurroundRight),
-            ] {
-                match (with_role(left), with_role(right)) {
-                    (Some(a), Some(b)) => {
-                        parts.push(part(a, left.short_name().to_owned(), Span::LeftHalf, row));
-                        parts.push(part(b, right.short_name().to_owned(), Span::RightHalf, row));
-                        placed.extend([&a.id, &b.id]);
-                        row += 1;
-                    }
-                    // Half a pair is still shown, on a row of its own.
-                    (Some(only), None) | (None, Some(only)) => {
-                        let role = only.role.map_or("Bonded", Role::name);
-                        parts.push(part(only, role.to_owned(), Span::Full, row));
-                        placed.push(&only.id);
-                        row += 1;
-                    }
-                    (None, None) => {}
-                }
-            }
-            for speaker in std::iter::once(node)
-                .chain(bonded.iter().copied())
-                .filter(|speaker| !placed.contains(&&speaker.id))
-            {
-                let role = speaker.role.map_or("Bonded", Role::name);
-                parts.push(part(speaker, role.to_owned(), Span::Full, row));
-                row += 1;
+                parts.push(Part {
+                    id: n.id.clone(),
+                    title: title.to_owned(),
+                    detail: short_link(n),
+                    model: model_of(n),
+                    missing: n.missing,
+                });
             }
         }
 
@@ -224,7 +127,7 @@ pub fn layout(nodes: &[NetworkNode], rooms: &[Room]) -> Diagram {
             short_link(node)
         };
 
-        let mut card = Card {
+        cards.push(Card {
             id: node.id.clone(),
             kind,
             title: if node.room.is_empty() {
@@ -238,23 +141,9 @@ pub fn layout(nodes: &[NetworkNode], rooms: &[Room]) -> Diagram {
             playing: group.is_some_and(|room| room.transport.is_active()),
             grouped_with: group.map_or(0, |room| room.members.len().saturating_sub(1)),
             parts,
-            top,
-            height: HEADER_HEIGHT,
-        };
-        let rows = card.rows();
-        if rows > 0 {
-            card.height += rows as f32 * PART_HEIGHT + (rows - 1) as f32 * PART_GAP + CARD_PADDING;
-        }
-        top += card.height + GAP;
-        cards.push(card);
+        });
     }
-
-    let height = if cards.is_empty() {
-        0.0
-    } else {
-        top - GAP + BOTTOM
-    };
-    Diagram { cards, height }
+    Diagram { cards }
 }
 
 /// The map as a Mermaid flowchart, for pasting into anything that draws
@@ -422,18 +311,10 @@ mod tests {
         (nodes, rooms)
     }
 
-    /// Each part as (title, span, row, detail).
-    fn parts(card: &Card) -> Vec<(&str, Span, usize, &str)> {
+    fn parts(card: &Card) -> Vec<(&str, &str, &str)> {
         card.parts
             .iter()
-            .map(|part| {
-                (
-                    part.title.as_str(),
-                    part.span,
-                    part.row,
-                    part.detail.as_str(),
-                )
-            })
+            .map(|p| (p.title.as_str(), p.model.as_str(), p.detail.as_str()))
             .collect()
     }
 
@@ -481,16 +362,16 @@ mod tests {
         assert_eq!(
             parts(&diagram.cards[0]),
             [
-                ("Soundbar", Span::Full, 0, "Arc · 2.4 GHz · ch 6"),
-                ("Surround L", Span::LeftHalf, 1, "One"),
-                ("Surround R", Span::RightHalf, 1, "One"),
-                ("Subwoofer", Span::Full, 2, "Sub · 5 GHz · ch 40"),
+                ("Soundbar", "Sonos Arc", "2.4 GHz · ch 6"),
+                ("Left surround", "Sonos One", "5 GHz · ch 40"),
+                ("Right surround", "Sonos One", "5 GHz · ch 40"),
+                ("Subwoofer", "Sonos Sub", "5 GHz · ch 40"),
             ]
         );
     }
 
     #[test]
-    fn a_stereo_pair_sits_side_by_side_with_a_missing_sub_beneath() {
+    fn a_stereo_pair_includes_the_missing_sub() {
         let nodes = vec![
             NetworkNode {
                 role: Some(Role::Left),
@@ -510,9 +391,9 @@ mod tests {
             parts(card),
             [
                 // The room's own speaker is the left of the pair.
-                ("Left", Span::LeftHalf, 0, "Play:5"),
-                ("Right", Span::RightHalf, 0, "Play:5"),
-                ("Subwoofer", Span::Full, 1, "Not on the network"),
+                ("Left", "Sonos Play:5", "2.4 GHz · ch 6"),
+                ("Right", "Sonos Play:5", "5 GHz · ch 40"),
+                ("Subwoofer", "", "Not on the network"),
             ]
         );
         assert!(card.parts[2].missing && !card.parts[0].missing);
@@ -529,29 +410,23 @@ mod tests {
         assert_eq!(
             parts(&diagram.cards[0]),
             [
-                ("Main speaker", Span::Full, 0, "One · 2.4 GHz · ch 6"),
-                ("Right", Span::Full, 1, "One · 5 GHz · ch 40"),
+                ("Main speaker", "Sonos One", "2.4 GHz · ch 6"),
+                ("Right", "Sonos One", "5 GHz · ch 40"),
             ]
         );
     }
 
     #[test]
-    fn cards_are_stacked_and_grow_with_their_speakers() {
-        let (nodes, rooms) = household();
-        let diagram = layout(&nodes, &rooms);
-
-        for pair in diagram.cards.windows(2) {
-            let gap = pair[1].top - (pair[0].top + pair[0].height);
-            assert!((gap - GAP).abs() < 0.001, "cards are a gap apart");
-        }
-        let (single, lounge) = (&diagram.cards[0], &diagram.cards[3]);
-        assert_eq!(single.height, HEADER_HEIGHT);
-        assert_eq!(
-            lounge.height,
-            HEADER_HEIGHT + 2.0 * PART_HEIGHT + PART_GAP + CARD_PADDING
-        );
-        assert_eq!(single.anchor(), single.top + HEADER_HEIGHT / 2.0);
-        assert_eq!(diagram.height, lounge.top + lounge.height + BOTTOM);
+    fn both_subs_are_listed_once_under_their_owner() {
+        let nodes = vec![
+            node("BAR", "Lounge", "Sonos Arc"),
+            bonded("S", "Sub", "Sonos Sub", "BAR", Role::Sub),
+            bonded("S2", "Sub", "Sonos Sub", "BAR", Role::Sub),
+        ];
+        let diagram = layout(&nodes, &[]);
+        assert_eq!(diagram.cards.len(), 1);
+        assert_eq!(diagram.devices(), 3);
+        assert_ne!(diagram.cards[0].parts[1].id, diagram.cards[0].parts[2].id);
         assert_eq!(layout(&[], &[]), Diagram::default());
     }
 

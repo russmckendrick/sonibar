@@ -9,6 +9,8 @@
 const popover = document.querySelector('.popover');
 const view = document.getElementById('view');
 const settings = document.getElementById('page-settings');
+const networkPreview = document.getElementById('preview-network');
+const onNetwork = () => ui.page === 'network' || ui.page === 'speaker';
 
 // ---- the household ----
 
@@ -42,11 +44,11 @@ const NODES = [
 ];
 
 const ROLES = {
-  left:          { name: 'Left',           short: 'Left',       order: 0 },
-  right:         { name: 'Right',          short: 'Right',      order: 1 },
-  sub:           { name: 'Subwoofer',      short: 'Sub',        order: 2 },
-  surroundLeft:  { name: 'Left surround',  short: 'Surround L', order: 3 },
-  surroundRight: { name: 'Right surround', short: 'Surround R', order: 4 },
+  left:          { name: 'Left',           order: 0 },
+  right:         { name: 'Right',          order: 1 },
+  sub:           { name: 'Subwoofer',      order: 2 },
+  surroundLeft:  { name: 'Left surround',  order: 3 },
+  surroundRight: { name: 'Right surround', order: 4 },
 };
 
 const PLAYLISTS = ['Saturday', 'Kitchen Disco', 'Slow Sunday'];
@@ -71,15 +73,28 @@ let groups = [
   ...['bath', 'bed', 'off', 'rec'].map(id => ({ id, members: [id], playing: false, muted: false, now: null })),
 ];
 
+const styles = {
+  classic: ['Classic', ''], afterglow: ['Afterglow', 'afterglow.svg'],
+  'tape-deck': ['Tape Deck', 'cassette.svg'], 'skin-98': ['Skin ’98', ''],
+  synthwave: ['Synthwave', 'synthwave.svg'], 'blue-hour': ['Blue Hour', 'dusk.svg'],
+  aurora: ['Aurora', 'aurora.svg'],
+};
+let style = 'afterglow';
+try {
+  const saved = localStorage.getItem('sonibar-style');
+  if (Object.hasOwn(styles, saved)) style = saved;
+} catch {}
 const ui = {
+  focused: null,
   page: 'rooms',
   expanded: new Set(),
   membersOpen: new Set(), // groups opened up to show the speakers in them
   editing: null,
   busy: new Set(),       // speakers part-way through joining or leaving a group
   target: null,          // the room media will play in
-  networkView: 'map',
-  mapFresh: true,        // whether the map should draw itself in
+  networkView: 'orbit',
+  orbit: null,
+  channel: null,
   inspecting: new Set(),
   selected: null,
   asked: new Set(),      // speakers that have answered with their details
@@ -207,6 +222,7 @@ function band(node) {
   const f = node.mhz;
   if (!f) return null;
   if (f >= 2412 && f <= 2472) return `2.4 GHz · channel ${(f - 2407) / 5}`;
+  if (f === 2484) return '2.4 GHz · channel 14';
   if (f >= 5000 && f <= 5895) return `5 GHz · channel ${(f - 5000) / 5}`;
   if (f >= 5955 && f <= 7115) return `6 GHz · channel ${(f - 5950) / 5}`;
   return null;
@@ -268,59 +284,17 @@ function facts(node) {
 
 // ---- the map's layout and Mermaid text, as src/diagram.rs ----
 
-function layout() {
+function networkRooms() {
   const nodes = sortedNodes();
-  const HEADER = 46, PART = 34, GAP = 6, PADDING = 8;
-  let top = 62;
-  const cards = [];
-
-  for (const node of nodes.filter(n => !n.bondedTo)) {
+  return nodes.filter(n => !n.bondedTo).map(node => {
     const bonded = nodes.filter(n => n.bondedTo === node.id);
-    const all = [node, ...bonded];
-    const withRole = role => all.find(n => n.role === role);
-    const part = (n, title, span, row) => ({
-      id: n.id, title, span, row, model: n.model, missing: !!n.missing,
-      detail: n.missing ? link(n) : span === 'full' ? `${shortModel(n)} · ${shortLink(n)}` : shortModel(n),
-    });
-
-    const parts = [];
-    if (bonded.length) {
-      let row = 0;
-      const placed = new Set();
-      if (!node.role) {
-        const theatre = bonded.some(n => n.role === 'surroundLeft' || n.role === 'surroundRight');
-        parts.push(part(node, theatre ? 'Soundbar' : 'Main speaker', 'full', row++));
-        placed.add(node.id);
-      }
-      for (const [left, right] of [['left', 'right'], ['surroundLeft', 'surroundRight']]) {
-        const [a, b] = [withRole(left), withRole(right)];
-        if (a && b) {
-          parts.push(part(a, ROLES[left].short, 'left', row), part(b, ROLES[right].short, 'right', row));
-          placed.add(a.id).add(b.id);
-          row++;
-        } else if (a || b) {
-          const only = a || b;
-          parts.push(part(only, ROLES[only.role].name, 'full', row++));
-          placed.add(only.id);
-        }
-      }
-      for (const n of all.filter(n => !placed.has(n.id))) {
-        parts.push(part(n, n.role ? ROLES[n.role].name : 'Bonded', 'full', row++));
-      }
-    }
-
-    const g = groupOf(node.id);
-    const rows = parts.length ? Math.max(...parts.map(p => p.row)) + 1 : 0;
-    const height = HEADER + (rows ? rows * PART + (rows - 1) * GAP + PADDING : 0);
-    cards.push({
-      id: node.id, title: node.room, model: node.model, wired: !!node.wired, parts, rows, top, height,
-      detail: parts.length ? shortLink(node) : `${shortModel(node)} · ${shortLink(node)}`,
-      playing: !!g && g.playing,
-      groupedWith: g ? g.members.length - 1 : 0,
-    });
-    top += height + 8;
-  }
-  return { cards, height: top - 8 + 12 };
+    const theatre = bonded.some(n => n.role === 'surroundLeft' || n.role === 'surroundRight');
+    bonded.sort((a, b) => Number(a.role === 'sub') - Number(b.role === 'sub'));
+    const parts = bonded.length ? [node, ...bonded].map(n => ({
+      ...n, title: n.role ? ROLES[n.role].name : theatre ? 'Soundbar' : 'Main speaker',
+    })) : [];
+    return {...node, parts, group: groupOf(node.id)};
+  });
 }
 
 function mermaid() {
@@ -382,7 +356,7 @@ function header() {
   return `<div class="head">
     <button class="ib back" aria-label="Back" title="Back" data-act="page" data-id="${parent}">${icon('caret-left')}</button>
     <div class="titles"><div class="name">${title}</div></div>
-    ${ui.page === 'network' ? `<button class="ib" aria-label="Search for speakers again" title="Search for speakers again" data-act="search">${icon('arrow-clockwise')}</button>` : ''}
+    ${ui.page === 'network' ? `<button class="ib" aria-label="Copy as Mermaid" title="Copy as Mermaid" data-act="copy">${icon('copy')}</button><button class="ib" aria-label="Search for speakers again" title="Search for speakers again" data-act="search">${icon('arrow-clockwise')}</button>` : ''}
     ${queued ? `<button class="ib" aria-label="Clear the queue" title="Clear the queue" data-act="qclear">${icon('trash')}</button>` : ''}
   </div>`;
 }
@@ -427,7 +401,33 @@ function editor(g) {
   return `<div class="editor"><div class="cap">Play ${esc(head.name)} together with</div>${rows}</div>`;
 }
 
-function card(g) {
+function display(g, name) {
+  const now = g.now;
+  const grouped = g.members.length > 1;
+  const room = grouped ? `<button class="group-name" data-act="open" data-id="${g.id}">${name} ${icon('caret-down')}</button>` : name;
+  const track = now ? `<div class="n">${esc(now.title)}</div>${now.subtitle ? `<div class="s">${esc(now.subtitle)}</div>` : ''}`
+    : `<button class="n" data-act="chooseMusic" data-id="${g.id}">Choose music ›</button>`;
+  return `<div class="room"><div class="current">${g.playing ? bars(4) : ''}${room}</div>${track}</div>`;
+}
+
+function bars(n) {
+  return `<span class="levels" aria-hidden="true">${Array.from({length:n}, (_, i) => `<b style="animation-delay:-${i * .23}s;animation-duration:${.33 + i%4*.11}s"></b>`).join('')}</span>`;
+}
+
+function scene(g) {
+  const cover = g.now?.art ? `<img src="${esc(g.now.art)}" alt="">` : '';
+  const effects = {
+    'tape-deck': '<i class="reel"></i><i class="reel"></i>',
+    afterglow: cover || '<span class="birds">﹀ ﹀<br> ﹀</span><i class="shooting"></i>',
+    'skin-98': bars(24),
+    'blue-hour': '<div class="night"></div>',
+    aurora: '<div class="ribbons"></div>',
+    synthwave: '<div class="gridlines"></div>',
+  };
+  return `<div class="scene" aria-hidden="true">${effects[style]}</div>`;
+}
+
+function card(g, featured = false) {
   const name = esc(displayName(g));
   const text = esc(subtitle(g) || 'Nothing playing');
   const grouped = g.members.length > 1;
@@ -442,9 +442,11 @@ function card(g) {
     : `<div class="room titles-btn" role="button" tabindex="0" aria-label="${grouped && !open ? 'Show the speakers in' : 'Show less of'} ${name}" data-act="open" data-id="${g.id}"><div class="n">${name}</div>${line}</div>`;
   const volume = volumeOf(g);
   const linked = ui.editing === g.id || g.members.length > 1;
-  return `<div class="panel card${g.playing ? ' playing' : ''}">
-    <div class="line">
-      ${artwork(g)}${titles}
+  const position = g.now?.length ? elapsed(g) / g.now.length : .65;
+  return `<div class="panel card${g.playing ? ' playing' : ''}${featured ? ' featured' : ''}" style="--played:${position}">
+    ${featured ? header() + scene(g) : ''}
+    <div class="line primary-line">
+      ${featured ? display(g, name) : artwork(g) + titles}
       <div class="transport">
         <button class="ib" style="--d:28px" aria-label="Previous" title="Previous" data-act="skip" data-id="${g.id}">${icon('skip-back')}</button>
         <button class="ib toggle" aria-label="${g.playing ? 'Pause' : 'Play'}" title="${g.playing ? 'Pause' : 'Play'}" data-act="toggle" data-id="${g.id}"><i class="i"></i></button>
@@ -496,7 +498,8 @@ function row(g) {
       <span class="t"><span class="n">${name}</span>${text ? `<span class="s">${esc(text)}</span>` : ''}</span>
     </div>
     <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" aria-label="${name} volume" data-id="${g.id}">
-    <button class="ib play" aria-label="Play" title="Play" data-act="toggle" data-id="${g.id}">${icon('play')}</button>
+    ${style === 'classic' ? '' : `<span class="vol">${volume}</span>`}
+    <button class="ib play${g.playing ? ' grouped' : ''}" aria-label="${g.playing ? 'Pause' : 'Play'}" data-act="toggle" data-id="${g.id}">${icon(g.playing ? 'pause' : 'play')}</button>
     <button class="ib ${g.members.length > 1 ? 'grouped' : 'link'}" style="--d:28px" aria-label="Group rooms" title="Group rooms" data-act="edit" data-id="${g.id}">${icon('link-simple')}</button>
   </div>`;
 }
@@ -508,6 +511,16 @@ function actionsBar() {
   const pause = groups.some(g => g.playing) ? '<button class="pill" data-act="pauseAll">Pause all</button>' : '';
   const gather = groups.length > 1 ? '<button class="pill" data-act="groupAll">Group all</button>' : '';
   return `<div class="actions">${pause}${gather}</div>`;
+}
+
+function styledRooms() {
+  const ordered = sortedGroups();
+  const current = group(ui.focused) || ordered[0];
+  ui.focused = current.id;
+  const others = ordered.filter(g => g !== current);
+  const playing = others.filter(g => g.playing).length;
+  const heading = others.length ? `<div class="others">Other rooms <small>${playing ? playing + ' playing' : 'All quiet'}</small></div>` : '';
+  return `<div class="body"><div class="rooms">${card(current,true)}${heading}${others.map(row).join('')}</div></div>${actionsBar()}`;
 }
 
 const roomsPage = () => ui.searching
@@ -616,71 +629,97 @@ function mediaPage() {
   </div></div>`;
 }
 
-function spk(model, size, playing, missing, delay = 0) {
-  return `<span class="spk${playing ? ' on' : ''}${missing ? ' missing' : ''}" style="--s:${size}px;--hd:-${delay}s">${speakerIcon(model)}</span>`;
+function roomRow(c, selected = false) {
+  const missing = c.parts.filter(p => p.missing).length;
+  const description = [c.parts.length ? c.parts.length + ' devices' : shortModel(c), missing ? missing + ' offline' : '', shortLink(c)].filter(Boolean).join(' · ');
+  return `<button class="net-room${selected ? ' selected' : ''}" data-act="${c.parts.length ? 'room' : 'node'}" data-id="${c.id}">
+    ${speakerIcon(c.model)}
+    <span class="net-info"><b>${esc(c.room)}</b><small>${esc(description)}</small></span>
+    ${c.group?.playing ? bars(4) : ''}
+    ${selected && c.group?.members.length > 1 ? `<span class="net-link">${icon('link-simple')} +${c.group.members.length - 1}</span>` : ''}
+    ${icon('caret-left')}</button>`;
 }
 
-function mapView() {
-  const { cards, height } = layout();
-  const wired = cards.filter(c => c.wired).length;
-  const devices = cards.reduce((sum, c) => sum + Math.max(c.parts.length, 1), 0);
-  const fresh = ui.mapFresh;
-
-  // Each link runs down the trunk from the hub, round a bend, and across.
-  const links = cards.map((c, order) => {
-    const y = c.top + 23;
-    const d = `M26 44V${y - 10}A10 10 0 0 0 36 ${y}H58`;
-    const length = (y - 54) + 15.7 + 22;
-    const start = fresh ? order * 0.045 : 0;
-    const drawn = fresh
-      ? `stroke-dasharray="${length}" stroke-dashoffset="${length}"><animate attributeName="stroke-dashoffset" to="0" dur="0.45s" begin="${start}s" fill="freeze" calcMode="spline" keySplines="0.2 0.8 0.2 1" keyTimes="0;1" values="${length};0"/></path>`
-      : '/>';
-    const line = `<mask id="draw${order}" maskUnits="userSpaceOnUse" x="0" y="0" width="348" height="${height}"><path d="${d}" fill="none" stroke="#fff" stroke-width="6" ${drawn}</mask>
-      <path d="${d}" fill="none" mask="url(#draw${order})" style="stroke:${c.wired ? 'var(--accent)' : 'var(--text-faint)'}" stroke-width="${c.wired ? 1.8 : 1.2}" ${c.wired ? '' : 'stroke-dasharray="3 3"'} opacity=".85"/>`;
-    if (!c.playing) return line;
-    // Audio on its way: pulses run from the hub to whatever is playing.
-    const period = (length + 46) / 110;
-    const arrive = (length / (length + 46)).toFixed(3);
-    const pulse = offset => `<g opacity="0"><circle r="5" style="fill:var(--accent)" opacity=".22"/><circle r="2.4" style="fill:var(--accent)"/>
-      <animateMotion path="${d}" dur="${period}s" begin="${(start + 0.45 + offset * period).toFixed(2)}s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;${arrive};1" calcMode="linear"/>
-      <animate attributeName="opacity" dur="${period}s" begin="${(start + 0.45 + offset * period).toFixed(2)}s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.06;${(arrive - 0.06).toFixed(3)};${arrive};1"/></g>`;
-    return line + pulse(0) + pulse(0.5);
-  }).join('');
-
-  const boxes = cards.map((c, index) => {
-    const single = !c.parts.length;
-    const badge = c.groupedWith ? `<span class="badge">${c.playing ? 'Playing with' : 'Grouped with'} ${c.groupedWith}</span>` : '';
-    const rows = Array.from({ length: c.rows }, (_, r) => `<div class="prow">${c.parts.filter(p => p.row === r).map(p =>
-      `<button class="part${p.missing ? ' missing' : ''}" aria-label="Details for ${esc(p.title)}, ${esc(p.detail)}" data-act="node" data-id="${p.id}">
-        ${spk(p.model, 18, c.playing && !p.missing, p.missing, p.span === 'right' ? 0.9 : 0)}
-        <span class="t"><b>${esc(p.title)}</b><span>${esc(p.detail)}</span></span>
-      </button>`).join('')}</div>`).join('');
-    return `<div class="mcard${c.playing ? ' playing' : ''}" style="top:${c.top}px;height:${c.height}px;animation-delay:${(0.2 + index * 0.045).toFixed(3)}s">
-      <button class="mhead${single ? '' : ' multi'}" aria-label="Details for ${esc(c.title)}, ${esc(c.detail)}" data-act="${single ? 'node' : 'room'}" data-id="${c.id}">
-        ${single ? spk(c.model, 24, c.playing, false, index * 0.3) : ''}
-        <span class="t"><b>${esc(c.title)}</b><span>${esc(c.detail)}</span></span>${badge}
-      </button>
-      ${single ? '' : `<div class="parts">${rows}</div>`}
-    </div>`;
-  }).join('');
-
-  const grouped = groups.some(g => g.members.length > 1);
-  return `<div class="map${fresh ? '' : ' settled'}" style="height:${height}px">
-      <svg viewBox="0 0 348 ${height}" aria-hidden="true">${links}</svg>
-      <span class="hub">${icon('wifi-high')}</span>
-      <div class="hubtext"><b>Your network</b><span>${cards.length} rooms · ${devices} devices · ${wired} on Ethernet</span></div>
-      ${boxes}
-    </div>
-    <div class="legend"><span><i></i>Ethernet</span><span><i class="w"></i>Wireless</span>${grouped ? '<span><i class="g"></i>Grouped</span>' : ''}</div>`;
+function roomIndex(cards) {
+  const section = (title, list, active = false) => list.length
+    ? `<div class="net-section${active ? ' active' : ''}">${title}<span>${list.length}</span></div>${list.map(c => roomRow(c)).join('')}` : '';
+  const together = groups.filter(g => g.members.length > 1);
+  return together.map(g => section(g.playing ? 'Playing together' : 'Grouped rooms', cards.filter(c => c.group === g), true)).join('')
+    + section(together.length ? 'Other rooms' : 'Rooms', cards.filter(c => !together.includes(c.group)));
 }
 
-function listView() {
+function orbitView(cards) {
+  const current = cards.find(c => c.id === ui.orbit) || cards.find(c => c.group?.playing) || cards[0];
+  // Keep the links in the same coordinate system as the room buttons.
+  const positions = cards.map((c, i) => {
+    const angle = Math.PI * 2 * i / cards.length;
+    const dx = 131 * Math.sin(angle), dy = -100 * Math.cos(angle);
+    const stop = 1 - Math.min(44 / Math.abs(dx), 26 / Math.abs(dy));
+    const line = `M185 130l${dx * stop} ${dy * stop}`;
+    const playing = c.group?.playing;
+    return {
+      spoke: `<path d="${line}" class="${c.group?.members.length > 1 ? 'together' : ''}" ${c.wired ? '' : 'stroke-dasharray="3 3"'}/>
+        ${playing ? `<circle r="2.6"><animateMotion path="${line}" dur="1.35s" repeatCount="indefinite"/></circle>` : ''}`,
+      button: `<button class="satellite" aria-pressed="${current === c}" style="left:${(185 + dx) / 3.7}%;top:${130 + dy}px" data-act="orbit" data-id="${c.id}">
+        ${speakerIcon(c.model)}<span>${esc(c.room)}</span></button>`,
+    };
+  });
+  const parts = current.parts.map(p => `<button class="net-unit" data-act="node" data-id="${p.id}">
+    ${speakerIcon(p.model)}<b>${esc(p.title)}</b><span>${esc(shortModel(p))}</span>
+    <span class="${p.missing ? 'offline' : ''}">${esc(shortLink(p))}</span>${icon('caret-left')}</button>`).join('');
+  return `<div class="orbit">
+    <svg viewBox="0 0 370 260" preserveAspectRatio="none" aria-hidden="true">${positions.map(p => p.spoke).join('')}</svg>
+    <span class="hub">${icon('wifi-high')}</span>${positions.map(p => p.button).join('')}
+    </div><div class="legend"><i></i>Wi-Fi<i class="wired"></i>Ethernet<i class="together"></i>Grouped</div>
+    <div aria-live="polite">${roomRow(current, true)}${parts}</div>`;
+}
+
+function channelKey(n) {
+  if (n.missing) return 'Offline';
+  if (n.wired) return 'Ethernet';
+  return band(n) || 'Unknown channel';
+}
+
+function channelsView() {
   const nodes = sortedNodes();
-  const wired = nodes.filter(n => n.wired).length;
+  const counts = new Map();
+  for (const n of nodes) {
+    const key = channelKey(n);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const peak = Math.max(...counts.values());
+  const keys = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'en', {numeric:true}));
+  const columns = keys.map(key => {
+    const count = counts.get(key);
+    const [bandName, number] = key.split(' · channel ');
+    const [name, detail] = number ? ['Ch ' + number, bandName] : key === 'Ethernet' ? ['Wired', 'Ethernet']
+      : key === 'Offline' ? ['Offline', 'Missing'] : ['Wi-Fi', 'Unknown'];
+    return `<button data-act="channel" data-id="${key}" aria-pressed="${ui.channel === key}">
+      <b>${count}</b><i style="height:${62 * count / peak}px"></i>${name}<small>${detail}</small></button>`;
+  }).join('');
+  const filtered = ui.channel ? nodes.filter(n => channelKey(n) === ui.channel) : nodes;
+  return `<div class="spectrum">${columns}</div>
+    <div class="net-section active"><span>${ui.channel || 'All devices'} · ${filtered.length}</span>
+    ${ui.channel ? '<button class="pill" data-act="channel" data-id="">Show all</button>' : ''}</div>
+    <div class="net-list">${listView(filtered)}</div>`;
+}
+
+function networkPage() {
+  const cards = networkRooms();
+  const wired = NODES.filter(n => n.wired && !n.missing).length;
+  const offline = NODES.filter(n => n.missing).length;
+  const views = [['orbit','Orbit'], ['rooms','Room index'], ['channels','Channels']].map(([id,name]) =>
+    `<button role="radio" aria-checked="${id === ui.networkView}" data-act="view" data-id="${id}">${name}</button>`).join('');
+  return `<div class="seg net-switch" role="radiogroup" aria-label="Network view">${views}</div>
+    <div class="net-summary"><b>${cards.length} rooms · ${NODES.length} devices</b><span>${NODES.length - wired - offline} Wi-Fi · ${wired} Ethernet${offline ? ' · ' + offline + ' offline' : ''}</span></div>
+    <div class="body network-body">${ui.networkView === 'orbit' ? orbitView(cards) : ui.networkView === 'rooms' ? roomIndex(cards) : channelsView()}</div>`;
+}
+
+function listView(nodes) {
   const items = nodes.map(node => {
     const open = ui.inspecting.has(node.id);
-    const kind = node.bondedTo ? `${node.model} · bonded` : node.model;
-    const where = node.missing ? link(node) : band(node) ? `${connection(node)} · ${band(node)}` : connection(node);
+    const kind = node.role ? ROLES[node.role].name + ' · ' + shortModel(node) : node.model;
+    const where = link(node);
     const details = !open ? '' : `<div class="facts">${facts(node).flatMap(([, list]) => list).map(([label, value]) =>
       `<div><span>${label}</span><b>${esc(value)}</b></div>`).join('')}${ui.asked.has(node.id) ? '' : '<div style="justify-content:center;padding-top:4px"><span class="spin"></span></div>'}</div>`;
     return `<div class="panel node">
@@ -691,19 +730,7 @@ function listView() {
       </button>${details}
     </div>`;
   }).join('');
-  return `<div class="sect" style="color:var(--text-faint);padding-bottom:8px">${nodes.length} speakers · ${wired} on Ethernet · ${nodes.length - wired} wireless</div>
-    <div style="display:flex;flex-direction:column;gap:8px">${items}</div>`;
-}
-
-function networkPage() {
-  const map = ui.networkView === 'map';
-  const views = ['map', 'list'].map(v =>
-    `<button role="radio" aria-checked="${v === ui.networkView}" data-act="view" data-id="${v}">${v === 'map' ? 'Map' : 'List'}</button>`).join('');
-  return `<div class="toolbar">
-      <div class="seg" role="radiogroup" aria-label="View">${views}</div>
-      ${map ? `<button class="pill" data-act="copy"><span>Copy as Mermaid</span>${icon('copy')}</button>` : ''}
-    </div>
-    <div class="body"><div style="padding:0 12px 12px">${map ? mapView() : listView()}</div></div>`;
+  return items;
 }
 
 // One speaker has the page to itself, with its details under headings. A
@@ -737,6 +764,7 @@ function preferredHeight() {
   const card = g => !isFull(g) ? 52 : g.now && g.now.length ? 138 : 110;
   const cards = groups.reduce((sum, g) => sum + card(g) + 8, 0);
   const rooms = Math.min(680, Math.max(280, 66 + cards + (hasActions() ? 48 : 36)));
+  if (onNetwork()) return Math.max(640, rooms);
   if (ui.page !== 'rooms') return Math.max(rooms, 520);
   // Unlike the app, grow to show the group editor: here there is room to.
   const speakers = groups.filter(g => g.members.length > 1 && ui.membersOpen.has(g.id))
@@ -752,17 +780,27 @@ function render() {
   const onSettings = ui.page === 'settings';
   view.hidden = onSettings;
   settings.hidden = !onSettings;
+  const styled = style !== 'classic';
+  popover.dataset.style = style;
+  popover.classList.toggle('styled', styled);
+  if (styles[style][1]) popover.style.setProperty('--art', `url(players/${styles[style][1]})`);
+  else popover.style.removeProperty('--art');
+  for (const b of document.querySelectorAll('[data-style-choice]')) b.setAttribute('aria-pressed', b.dataset.styleChoice === style);
   if (!onSettings) {
-    view.innerHTML = header() + { rooms: roomsPage, media: mediaPage, network: networkPage, speaker: speakerPage, queue: queuePage, sound: soundPage }[ui.page]();
+    view.innerHTML = styled && ui.page === 'rooms' && !ui.searching ? styledRooms() : header() + { rooms: roomsPage, media: mediaPage, network: networkPage, speaker: speakerPage, queue: queuePage, sound: soundPage }[ui.page]();
     if (samePage) view.querySelector('.body').scrollTop = scroll;
   }
   view.dataset.page = ui.page;
+  networkPreview.querySelector('span').textContent = onNetwork() ? 'Show player' : 'Explore Network';
   // A line only scrolls when it is too long to show at once.
   for (const line of view.querySelectorAll('.marquee')) {
     line.classList.toggle('fits', line.firstElementChild.offsetWidth - 32 <= line.clientWidth);
   }
-  popover.style.height = preferredHeight() + 'px';
-  ui.mapFresh = false;
+  const rooms = view.querySelector('.rooms');
+  const height = styled && !onSettings && ui.page === 'rooms' && rooms
+    ? Math.min(680, Math.ceil(rooms.offsetHeight + (view.querySelector('.actions')?.offsetHeight || 0) + 2))
+    : preferredHeight();
+  popover.style.height = height + 'px';
 }
 
 // ---- what the buttons do ----
@@ -798,7 +836,7 @@ function leave(id) {
 
 const actions = {
   page(id) {
-    if (id === 'network' && ui.page !== 'speaker') ui.mapFresh = true;
+    if (id === 'network' && ui.page !== 'speaker') ui.networkView = 'orbit';
     ui.page = id;
   },
   toggle(id) {
@@ -876,6 +914,12 @@ const actions = {
   // further, to the speakers in it; closing that returns an idle group to a
   // row, while a playing one keeps its controls.
   open(id) {
+    if (style !== 'classic' && ui.focused !== id) {
+      ui.focused = id;
+      ui.editing = null;
+      view.querySelector('.body').scrollTop = 0;
+      return;
+    }
     const g = group(id);
     const open = g.members.length > 1 ? ui.membersOpen : ui.expanded;
     if (open.delete(id)) {
@@ -894,7 +938,13 @@ const actions = {
     });
     return false;
   },
-  edit(id) { ui.editing = ui.editing === id ? null : id; },
+  chooseMusic(id) { ui.target = id; ui.page = 'media'; },
+  edit(id) {
+    if (style !== 'classic') {
+      ui.focused = id;
+      view.querySelector('.body').scrollTop = 0;
+    }
+    ui.editing = ui.editing === id ? null : id; },
   member(id, el) {
     const room = el.dataset.room;
     if (group(room).members.includes(id)) {
@@ -916,11 +966,13 @@ const actions = {
     const rooms = sortedGroups();
     const g = rooms.find(room => room.id === ui.target) || rooms[0];
     const kind = el.dataset.kind;
+    ui.focused = g.id;
     if (kind === 'tv') {
       // A television plays through its own soundbar, whichever room is picked.
       const own = groupOf(id);
       own.now = { title: 'TV', tv: true };
       own.playing = true;
+      ui.focused = own.id;
       ui.page = 'rooms';
       return;
     }
@@ -933,17 +985,19 @@ const actions = {
     // Back to the rooms, where it is about to start playing.
     ui.page = 'rooms';
   },
-  view(id) { ui.networkView = id; ui.mapFresh = true; },
+  view(id) { ui.networkView = id; view.querySelector('.body').scrollTop = 0; },
+  orbit(id) { ui.orbit = id; },
+  channel(id) { ui.channel = !id || ui.channel === id ? null : id; },
   copy(_, el) {
-    const done = () => {
-      el.classList.add('done');
-      el.innerHTML = `<span>Copied</span>${icon('check')}`;
-      setTimeout(() => {
-        el.classList.remove('done');
-        el.innerHTML = `<span>Copy as Mermaid</span>${icon('copy')}`;
-      }, 1600);
+    const feedback = (symbol, label) => {
+      el.innerHTML = icon(symbol);
+      el.title = label;
+      el.setAttribute('aria-label', label);
     };
-    navigator.clipboard.writeText(mermaid()).then(done, done);
+    navigator.clipboard.writeText(mermaid()).then(
+      () => feedback('check', 'Copied'),
+      () => feedback('copy', 'Clipboard unavailable')
+    ).finally(() => setTimeout(() => feedback('copy', 'Copy as Mermaid'), 1600));
     return false;
   },
   node(id) { ui.selected = id; ui.wholeRoom = false; ui.page = 'speaker'; ask(id); },
@@ -1008,6 +1062,7 @@ popover.addEventListener('input', event => {
     g.elapsed = +slider.value;
     g.since = seconds();
     slider.style.setProperty('--v', (slider.value / g.now.length * 100).toFixed(1) + '%');
+    slider.closest('.card')?.style.setProperty('--played', slider.value / g.now.length);
     slider.previousElementSibling.textContent = clockTime(+slider.value);
     return;
   }
@@ -1043,6 +1098,26 @@ popover.addEventListener('input', event => {
   if (card) card.querySelectorAll('input[data-speaker]').forEach(input => show(input, slider.value));
 });
 
+for (const picker of document.querySelectorAll('.style-picker')) {
+  for (const [slug, [name, asset]] of Object.entries(styles)) {
+    const choice = document.createElement('button');
+    choice.dataset.styleChoice = slug;
+    choice.innerHTML = `<span>${slug === 'classic' ? icon('sonibar') : slug === 'skin-98' ? bars(11) : ''}</span>${name}`;
+    if (asset) choice.firstChild.style.backgroundImage = `url(players/${asset})`;
+    choice.addEventListener('click', () => {
+      style = slug;
+      try { localStorage.setItem('sonibar-style', style); } catch {}
+      if (!settings.contains(picker)) {
+        show(true);
+        if (!onNetwork()) ui.page = 'rooms';
+        ui.editing = null;
+        view.querySelector('.body')?.scrollTo(0, 0);
+      }
+      render();
+    });
+    picker.append(choice);
+  }
+}
 render();
 
 // A playing track moves on by itself: once a second its line is brought up
@@ -1060,6 +1135,7 @@ setInterval(() => {
     const at = Math.floor(elapsed(g));
     slider.value = at;
     slider.style.setProperty('--v', (at / g.now.length * 100).toFixed(1) + '%');
+    slider.closest('.card')?.style.setProperty('--played', slider.value / g.now.length);
     slider.previousElementSibling.textContent = clockTime(at);
   }
 }, 1000);
@@ -1068,6 +1144,7 @@ setInterval(() => {
 // there is no artwork. (Errors do not bubble, so this listens on the way down.)
 popover.addEventListener('error', event => {
   const cover = event.target;
+  if (cover.closest?.('.scene')) { cover.remove(); return; }
   if (!cover.matches || !cover.matches('img.art')) return;
   const note = document.createElement('div');
   note.className = 'art note';
@@ -1093,6 +1170,13 @@ function tick() {
 }
 tick();
 setInterval(tick, 15000);
+
+networkPreview.addEventListener('click', () => {
+  show(true);
+  actions.page(onNetwork() ? 'rooms' : 'network');
+  render();
+  if (matchMedia('(max-width: 860px)').matches) popover.scrollIntoView({block: 'nearest'});
+});
 
 // The page's own "Change theme" button opens the app's Settings page.
 document.getElementById('change-theme').addEventListener('click', () => {

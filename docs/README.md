@@ -12,6 +12,7 @@
 
 ## Releases
 
+- [Sonibar v0.5.0 - In Orbit](releases/0.5.0.md) introduces six new app styles and three Network views.
 - [Unreleased changes](releases/unreleased.md): notes for the next release. Numbered files beside it are the notes each release was published with.
 
 Installing and a quick tour are in the [README](../README.md).

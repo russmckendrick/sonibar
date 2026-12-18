@@ -101,7 +101,7 @@ impl PopoverView {
                             .h(px(46.0))
                             .mx(px(-6.0))
                             .px(px(6.0))
-                            .rounded(px(9.0))
+                            .rounded(glass.radius(9.0))
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
                             .on_click(cx.listener({

@@ -369,7 +369,7 @@ impl PopoverView {
                     .gap_1()
                     .p(px(3.0))
                     .mb_1()
-                    .rounded(px(11.0))
+                    .rounded(glass.radius(11.0))
                     .bg(glass.control)
                     .children(sleep_choices),
             );

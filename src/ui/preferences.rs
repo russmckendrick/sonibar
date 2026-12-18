@@ -273,7 +273,7 @@ impl PopoverView {
                             .aria_label(format!("Change the shortcut for {}", action.name()))
                             .test_support()
                             .px_2()
-                            .rounded(px(6.0))
+                            .rounded(glass.radius(6.0))
                             .cursor_pointer()
                             .bg(if choosing {
                                 glass.accent
@@ -493,7 +493,7 @@ impl PopoverView {
                         .h(px(34.0))
                         .mx(px(-6.0))
                         .px(px(6.0))
-                        .rounded(px(9.0))
+                        .rounded(glass.radius(9.0))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
                         .active(move |style| style.bg(active))

@@ -12,12 +12,14 @@ use gpui_kit::{
 };
 
 use crate::assets::AppIcon;
-use crate::settings::{Appearance, Backdrop};
+use crate::settings::{Appearance, Backdrop, Layout};
+use crate::theme;
 use crate::theme::Palette;
 
 /// Every colour the popover draws with, resolved for the current theme.
 #[derive(Clone, Copy)]
 pub struct Glass {
+    pub(super) layout: Layout,
     pub text: Hsla,
     pub text_dim: Hsla,
     pub text_faint: Hsla,
@@ -50,8 +52,52 @@ pub struct Glass {
 }
 
 impl Glass {
+    /// A player display is opaque even on clear glass, so artwork and the
+    /// desktop cannot change the contrast of its controls.
+    pub(super) fn display(palette: Palette) -> Self {
+        Self::from_palette(palette, Backdrop::Solid)
+    }
+
+    /// Carry the material, ink and control shapes through every page.
     pub fn of(cx: &App) -> Self {
-        Self::from_palette(Appearance::palette(cx), Appearance::settings(cx).backdrop)
+        let settings = Appearance::settings(cx);
+        Self::styled(settings.layout, Appearance::palette(cx), settings.backdrop)
+    }
+
+    fn styled(layout: Layout, palette: Palette, backdrop: Backdrop) -> Self {
+        let mut case = match layout {
+            Layout::Classic => return Self::from_palette(palette, backdrop),
+            Layout::Afterglow => theme::SUNSET,
+            Layout::TapeDeck => theme::DECK,
+            Layout::Skin98 => theme::STEEL,
+            Layout::Synthwave => theme::NEON,
+            Layout::BlueHour => theme::TWILIGHT,
+            Layout::Aurora => theme::AURORA,
+        };
+        let strength = if palette.dark { 0.74 } else { 0.94 };
+        case.background = blend(case.background, palette.background, strength);
+        case.surface = blend(case.surface, palette.surface, strength);
+        let mut glass = Self::from_palette(case, backdrop);
+        glass.layout = layout;
+        glass.tint.a = 1.0 - (1.0 - glass.tint.a) * 0.35;
+        if layout == Layout::Skin98 {
+            glass.panel = Self::display(theme::PHOSPHOR).tint;
+            glass.accent_text = Self::display(theme::PHOSPHOR).text;
+        }
+        if layout == Layout::Synthwave {
+            glass.panel_edge = Self::display(theme::MAGENTA).accent.opacity(0.38);
+            glass.divider = glass.panel_edge;
+        }
+        glass
+    }
+
+    pub(super) fn radius(&self, usual: f32) -> Pixels {
+        px(match self.layout {
+            Layout::Classic | Layout::Afterglow | Layout::BlueHour | Layout::Aurora => usual,
+            Layout::TapeDeck => usual.min(4.),
+            Layout::Skin98 => 2.,
+            Layout::Synthwave => usual.min(9.),
+        })
     }
 
     pub fn from_palette(palette: Palette, backdrop: Backdrop) -> Self {
@@ -106,6 +152,7 @@ impl Glass {
         let accent: Hsla = rgb(palette.accent).into();
 
         Self {
+            layout: Layout::Classic,
             text,
             text_dim: rgb(dim).into(),
             text_faint: rgb(faint).into(),
@@ -228,7 +275,7 @@ pub fn lift(color: Hsla, blur: Pixels) -> Vec<BoxShadow> {
 /// A raised glass panel: the surface of a room card.
 pub fn panel(glass: &Glass) -> Div {
     div()
-        .rounded(px(14.0))
+        .rounded(glass.radius(14.0))
         .border_1()
         .border_color(glass.panel_edge)
         .bg(glass.panel)
@@ -307,7 +354,7 @@ fn round_button(
         .items_center()
         .justify_center()
         .size(px(diameter))
-        .rounded_full()
+        .rounded(glass.radius(100.))
         .cursor_pointer()
         .text_color(glass.text)
         .hover(move |style| style.bg(hover))
@@ -344,7 +391,7 @@ fn pill(
         .items_center()
         .h(px(30.0))
         .px_4()
-        .rounded_full()
+        .rounded(glass.radius(100.))
         .border_1()
         .border_color(glass.panel_edge)
         .bg(glass.control)
@@ -469,11 +516,20 @@ pub fn badge(glass: &Glass, content: impl IntoElement) -> Div {
 
 /// A heading above a group of settings.
 pub fn section_label(glass: &Glass, text: &'static str) -> Div {
+    let styled = glass.layout != Layout::Classic;
+    let label = match glass.layout {
+        Layout::TapeDeck | Layout::Skin98 | Layout::Synthwave => text.to_uppercase(),
+        _ => text.to_owned(),
+    };
     div()
         .px_1()
-        .text_size(px(11.0))
-        .text_color(glass.text_dim)
-        .child(text)
+        .text_size(px(if styled { 12. } else { 11. }))
+        .text_color(if styled {
+            glass.accent_text
+        } else {
+            glass.text_dim
+        })
+        .child(label)
 }
 
 /// One option in a row of mutually exclusive choices.
@@ -495,7 +551,7 @@ pub fn segment(
         .items_center()
         .justify_center()
         .h(px(26.0))
-        .rounded(px(8.0))
+        .rounded(glass.radius(8.0))
         .cursor_pointer()
         .text_size(px(12.0))
         .text_color(if selected {
@@ -558,44 +614,52 @@ mod tests {
             for system_dark in [false, true] {
                 let palette = theme.palette(system_dark);
                 for backdrop in Backdrop::ALL {
-                    let glass = Glass::from_palette(palette, backdrop);
-                    // What the text is actually read against: the tint over
-                    // a mid-toned desktop.
-                    let behind = blend(palette.background, TYPICAL_DESKTOP, glass.tint.a);
-                    // And the worst it might be read against: a window the
-                    // colour of the text showing through the tint.
-                    let against = blend(
-                        palette.background,
-                        hardest_desktop(palette.dark),
-                        glass.tint.a,
-                    );
-                    let name = format!("{} on {}", theme.name(), backdrop.name());
+                    for layout in Layout::ALL {
+                        let glass = Glass::styled(layout, palette, backdrop);
+                        let background = rgb_of(glass.tint);
+                        // What the text is actually read against: the tint over
+                        // a mid-toned desktop.
+                        let behind = blend(background, TYPICAL_DESKTOP, glass.tint.a);
+                        // And the worst it might be read against: a window the
+                        // colour of the text showing through the tint.
+                        let against = blend(
+                            background,
+                            hardest_desktop(layout != Layout::Classic || palette.dark),
+                            glass.tint.a,
+                        );
+                        let name = format!(
+                            "{} with {} on {}",
+                            layout.name(),
+                            theme.name(),
+                            backdrop.name()
+                        );
 
-                    for (what, colour, weight) in [
-                        ("text", glass.text, TEXT),
-                        ("dim text", glass.text_dim, DIM),
-                        ("faint text", glass.text_faint, FAINT),
-                        ("accent text", glass.accent_text, ACCENT),
-                    ] {
-                        for (desktop, under, wanted) in [
-                            ("a typical", behind, weight.usual),
-                            ("the hardest", against, weight.hardest),
+                        for (what, colour, weight) in [
+                            ("text", glass.text, TEXT),
+                            ("dim text", glass.text_dim, DIM),
+                            ("faint text", glass.text_faint, FAINT),
+                            ("accent text", glass.accent_text, ACCENT),
                         ] {
-                            let ratio = contrast(rgb_of(colour), under);
-                            // Rounding to 8-bit colour can shave a hair off.
-                            assert!(
-                                ratio >= wanted - 0.1,
-                                "{name}: {what} is only {ratio:.2}:1 over {desktop} desktop, \
+                            for (desktop, under, wanted) in [
+                                ("a typical", behind, weight.usual),
+                                ("the hardest", against, weight.hardest),
+                            ] {
+                                let ratio = contrast(rgb_of(colour), under);
+                                // Rounding to 8-bit colour can shave a hair off.
+                                assert!(
+                                    ratio >= wanted - 0.1,
+                                    "{name}: {what} is only {ratio:.2}:1 over {desktop} desktop, \
                                  wanted {wanted}"
-                            );
+                                );
+                            }
                         }
+                        // Dimmer text must still be the dimmer of the two.
+                        assert!(
+                            contrast(rgb_of(glass.text), behind)
+                                >= contrast(rgb_of(glass.text_faint), behind),
+                            "{name}: faint text outshines body text"
+                        );
                     }
-                    // Dimmer text must still be the dimmer of the two.
-                    assert!(
-                        contrast(rgb_of(glass.text), behind)
-                            >= contrast(rgb_of(glass.text_faint), behind),
-                        "{name}: faint text outshines body text"
-                    );
                 }
             }
         }

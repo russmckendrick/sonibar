@@ -50,7 +50,7 @@ macro_rules! embedded_icons {
 }
 
 embedded_icons!(
-    /// The icons the popover's controls use. `Mark`, `Pin` and the two
+    /// The icons the popover's controls use. `Mark`, `Pin` the reel and the two
     /// `Record…` layers are this project's own; everything else is Phosphor.
     AppIcon,
     "icons",
@@ -81,6 +81,7 @@ embedded_icons!(
         Previous => "skip-back",
         Queue => "queue",
         Radio => "radio",
+        Reel => "reel",
         RecordLabel => "record-label",
         RecordSheen => "record-sheen",
         Refresh => "arrow-clockwise",
@@ -158,6 +159,33 @@ impl SpeakerIcon {
             .map(|(_, icon)| icon)
     }
 }
+
+/// Full-colour illustrations, rasterised once separately from icon masks.
+macro_rules! illustration {
+    ($name:ident, $file:literal, $format:ident) => {
+        pub(crate) fn $name(cx: &gpui_kit::App) -> std::sync::Arc<gpui_kit::RenderImage> {
+            use gpui_kit::{Image, ImageFormat};
+            use std::sync::{Arc, OnceLock};
+            static IMAGE: OnceLock<Arc<gpui_kit::RenderImage>> = OnceLock::new();
+            IMAGE
+                .get_or_init(|| {
+                    Image::from_bytes(
+                        ImageFormat::$format,
+                        include_bytes!(concat!("../site/players/", $file)).to_vec(),
+                    )
+                    .to_image_data(cx.svg_renderer())
+                    .expect("valid embedded illustration")
+                })
+                .clone()
+        }
+    };
+}
+illustration!(landscape, "afterglow.svg", Svg);
+illustration!(cassette, "cassette.svg", Svg);
+illustration!(horizon, "synthwave.svg", Svg);
+illustration!(dusk, "dusk.svg", Svg);
+illustration!(night, "night.svg", Svg);
+illustration!(aurora, "aurora.svg", Svg);
 
 pub struct AppAssets;
 

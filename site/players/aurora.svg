@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="428" viewBox="0 0 370 214">
+<defs>
+  <radialGradient id="field" cx=".32" cy=".48" r=".55"><stop stop-color="#125673"/><stop offset="1" stop-color="#051124"/></radialGradient>
+  <linearGradient id="silk" x2=".82" y2=".38"><stop stop-color="#064176"/><stop offset=".25" stop-color="#3385c2"/><stop offset=".48" stop-color="#044560"/><stop offset=".74" stop-color="#0e8693"/><stop offset="1" stop-color="#19ffbb"/></linearGradient>
+  <linearGradient id="edge" x2="1" y2=".1"><stop stop-color="#62fff5"/><stop offset=".34" stop-color="#38bcff"/><stop offset=".54" stop-color="#8275ff"/><stop offset=".85" stop-color="#5dffe5"/><stop offset="1" stop-color="#03de9c"/></linearGradient>
+  <path id="wire" d="M-20 74C60 205 90 -30 205 94S320 4 400 84" fill="none" stroke="url(#edge)" stroke-width=".65"/>
+</defs>
+<path fill="url(#field)" d="M0 0h370v214H0z"/>
+<path d="M-20 74C60 205 90 -30 205 94S320 4 400 84C319 -56 291 151 197 69S61 141 -20 74" fill="url(#silk)"/>
+<g transform="translate(0 6)">
+  <use href="#wire" transform="translate(0 0.0) rotate(0.00 185 100)" opacity="0.90"/>
+  <use href="#wire" transform="translate(0 2.2) rotate(-0.41 185 100)" opacity="0.87"/>
+  <use href="#wire" transform="translate(0 4.4) rotate(-0.82 185 100)" opacity="0.84"/>
+  <use href="#wire" transform="translate(0 6.6) rotate(-1.23 185 100)" opacity="0.82"/>
+  <use href="#wire" transform="translate(0 8.8) rotate(-1.64 185 100)" opacity="0.79"/>
+  <use href="#wire" transform="translate(0 11.0) rotate(-2.05 185 100)" opacity="0.76"/>
+  <use href="#wire" transform="translate(0 13.2) rotate(-2.46 185 100)" opacity="0.73"/>
+  <use href="#wire" transform="translate(0 15.4) rotate(-2.87 185 100)" opacity="0.70"/>
+  <use href="#wire" transform="translate(0 17.6) rotate(-3.28 185 100)" opacity="0.68"/>
+  <use href="#wire" transform="translate(0 19.8) rotate(-3.69 185 100)" opacity="0.65"/>
+  <use href="#wire" transform="translate(0 22.0) rotate(-4.10 185 100)" opacity="0.62"/>
+  <use href="#wire" transform="translate(0 24.2) rotate(-4.51 185 100)" opacity="0.59"/>
+  <use href="#wire" transform="translate(0 26.4) rotate(-4.92 185 100)" opacity="0.56"/>
+  <use href="#wire" transform="translate(0 28.6) rotate(-5.33 185 100)" opacity="0.54"/>
+  <use href="#wire" transform="translate(0 30.8) rotate(-5.74 185 100)" opacity="0.51"/>
+  <use href="#wire" transform="translate(0 33.0) rotate(-6.15 185 100)" opacity="0.48"/>
+  <use href="#wire" transform="translate(0 35.2) rotate(-6.56 185 100)" opacity="0.45"/>
+  <use href="#wire" transform="translate(0 37.4) rotate(-6.97 185 100)" opacity="0.42"/>
+  <use href="#wire" transform="translate(0 39.6) rotate(-7.38 185 100)" opacity="0.40"/>
+  <use href="#wire" transform="translate(0 41.8) rotate(-7.79 185 100)" opacity="0.37"/>
+  <use href="#wire" transform="translate(0 44.0) rotate(-8.20 185 100)" opacity="0.34"/>
+  <use href="#wire" transform="translate(0 46.2) rotate(-8.61 185 100)" opacity="0.31"/>
+  <use href="#wire" transform="translate(0 48.4) rotate(-9.02 185 100)" opacity="0.28"/>
+  <use href="#wire" transform="translate(0 50.6) rotate(-9.43 185 100)" opacity="0.26"/>
+  <use href="#wire" transform="translate(0 52.8) rotate(-9.84 185 100)" opacity="0.23"/>
+  <use href="#wire" transform="translate(0 55.0) rotate(-10.25 185 100)" opacity="0.20"/>
+  <use href="#wire" transform="translate(0 57.2) rotate(-10.66 185 100)" opacity="0.17"/>
+  <use href="#wire" transform="translate(0 59.4) rotate(-11.07 185 100)" opacity="0.14"/>
+  <use href="#wire" transform="translate(0 61.6) rotate(-11.48 185 100)" opacity="0.12"/>
+  <use href="#wire" transform="translate(0 63.8) rotate(-11.89 185 100)" opacity="0.09"/>
+</g>
+<path fill="#061820" opacity=".55" d="M0 98C138 182 116 19 222 126Q300 191 370 80V214H0z"/>
+</svg>

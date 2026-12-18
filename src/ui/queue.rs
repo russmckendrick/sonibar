@@ -128,7 +128,7 @@ impl PopoverView {
                         .flex()
                         .items_center()
                         .px_3()
-                        .rounded(px(11.0))
+                        .rounded(glass.radius(11.0))
                         .border_1()
                         .border_color(glass.panel_edge)
                         .bg(glass.control)
