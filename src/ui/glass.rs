@@ -66,7 +66,8 @@ impl Glass {
 
     fn styled(layout: Layout, palette: Palette, backdrop: Backdrop) -> Self {
         let mut case = match layout {
-            Layout::Classic => return Self::from_palette(palette, backdrop),
+            // Modern is drawn in the theme's own colours.
+            Layout::Modern => return Self::from_palette(palette, backdrop),
             Layout::Afterglow => theme::SUNSET,
             Layout::TapeDeck => theme::DECK,
             Layout::Skin98 => theme::STEEL,
@@ -93,7 +94,7 @@ impl Glass {
 
     pub(super) fn radius(&self, usual: f32) -> Pixels {
         px(match self.layout {
-            Layout::Classic | Layout::Afterglow | Layout::BlueHour | Layout::Aurora => usual,
+            Layout::Modern | Layout::Afterglow | Layout::BlueHour | Layout::Aurora => usual,
             Layout::TapeDeck => usual.min(4.),
             Layout::Skin98 => 2.,
             Layout::Synthwave => usual.min(9.),
@@ -152,7 +153,7 @@ impl Glass {
         let accent: Hsla = rgb(palette.accent).into();
 
         Self {
-            layout: Layout::Classic,
+            layout: Layout::Modern,
             text,
             text_dim: rgb(dim).into(),
             text_faint: rgb(faint).into(),
@@ -516,19 +517,14 @@ pub fn badge(glass: &Glass, content: impl IntoElement) -> Div {
 
 /// A heading above a group of settings.
 pub fn section_label(glass: &Glass, text: &'static str) -> Div {
-    let styled = glass.layout != Layout::Classic;
     let label = match glass.layout {
         Layout::TapeDeck | Layout::Skin98 | Layout::Synthwave => text.to_uppercase(),
         _ => text.to_owned(),
     };
     div()
         .px_1()
-        .text_size(px(if styled { 12. } else { 11. }))
-        .text_color(if styled {
-            glass.accent_text
-        } else {
-            glass.text_dim
-        })
+        .text_size(px(12.))
+        .text_color(glass.accent_text)
         .child(label)
 }
 
@@ -624,7 +620,7 @@ mod tests {
                         // colour of the text showing through the tint.
                         let against = blend(
                             background,
-                            hardest_desktop(layout != Layout::Classic || palette.dark),
+                            hardest_desktop(layout != Layout::Modern || palette.dark),
                             glass.tint.a,
                         );
                         let name = format!(

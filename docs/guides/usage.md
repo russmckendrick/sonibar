@@ -20,7 +20,10 @@ Choose a thumbnail in **Settings → App style**. The style applies straight
 away to every page, including the network map, speaker details and Settings.
 Sonibar remembers your choice.
 
-- **Classic** opens full controls for every playing room. It's the default.
+- **Modern** is drawn entirely in your colour theme. It's the default.
+  Cover art fills the top of the popover behind the controls. Without
+  artwork, a soft wash of the theme's colour drifts slowly while the room
+  plays.
 - **Afterglow** puts the cover behind the toolbar from edge to edge.
   When there's no artwork, birds glide over the lake, sunlight ripples on
   the water and shooting stars cross the sky, even when the room is idle.
@@ -36,34 +39,34 @@ Sonibar remembers your choice.
   duration keep a twilight palette.
 - **Aurora** has moving ribbons of mint and violet light over fine waves.
 
-**Choose music** opens Media for the selected idle room in Afterglow,
-Blue Hour, Aurora and Synthwave.
+**Choose music** opens Media for the selected idle room in Modern,
+Afterglow, Blue Hour, Aurora and Synthwave.
 
-The six alternatives show one room's full controls at a time. Click a
+Every style shows one room's full controls at a time. Click a
 room's name below the player or use the up and down arrow keys to choose it.
 Click a group name **on the main display** to see its individual speakers.
 The other rooms keep their own playback, volume and grouping controls.
 The bouncing bars indicate playback. The speakers provide
 playback position and status, but no audio samples.
 
-The colour theme sets Classic's palette. The other styles keep their
+The colour theme sets Modern's palette. The other styles keep their
 own display colours and use the theme to tint the glass throughout the app.
 Pages fade in as you navigate.
 
-### Classic
+### Modern
 
-- **Whatever is playing is listed first**, as a full card: artwork, what is
-  playing, previous / play-pause / next, a volume slider and a mute button. A
-  long title scrolls.
-- **Idle rooms take one line**: a volume slider and a play button. Click the
-  room's name to open its full controls; click it again to close them.
+- **Whatever is playing is shown first**, across the top: artwork, what is
+  playing and previous / play-pause / next on one line, then a volume
+  slider and a mute button. A long title scrolls.
+- **The other rooms take one line each**: a volume slider and a play button.
+  Click a room's name to show it across the top.
 - Speakers bonded into a single room, such as a stereo pair or a soundbar with
   surrounds, appear as that one room.
 - A room playing from a line-in shows a record, which turns while it plays.
 - A room playing a television's sound shows a television, with static on its
   screen while it plays.
 
-A full card also has:
+The room across the top also has:
 
 - **The place in the track**, for anything with a length: drag it to move
   within the track. Radio, line-in and television have no length, so no line.
@@ -73,8 +76,9 @@ A full card also has:
   described below.
 
 Along the bottom are actions for the whole house: **Pause all** while anything
-is playing, **Group all** to bring every room into the first one listed, and
-any [scenes](#scenes) you have saved.
+is playing and **Group all** to bring every room into the first one listed.
+Your [scenes](#scenes) and shortcuts sit on one line below them; scroll it
+sideways when there are more than fit.
 
 The buttons at the top of the popover search the network for speakers again,
 and open Media, Network and Settings.
@@ -85,16 +89,16 @@ With the popover open:
 
 | Key | Does |
 | --- | --- |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rooms. Classic outlines the chosen room, and the other layouts show it on the main display |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move between rooms, showing the chosen one on the main display |
 | <kbd>Space</kbd> | Play or pause |
 | <kbd>←</kbd> <kbd>→</kbd> | Volume down and up |
 | <kbd>M</kbd> | Mute or unmute |
 | <kbd>N</kbd> <kbd>P</kbd> | Next and previous track |
-| <kbd>Enter</kbd> | Show or hide a group's speakers, or expand or collapse an idle room in Classic |
+| <kbd>Enter</kbd> | Show or hide a group's speakers |
 | <kbd>Esc</kbd> | Back, then close |
 
-The keys start on the first room listed. In the single-room players, clicking
-a room's name also moves the keyboard controls to that room.
+The keys start on the first room listed. Clicking a room's name also moves
+the keyboard controls to that room.
 
 ## Groups
 
@@ -235,8 +239,9 @@ plays the Sonos chime, and one changed here keeps what it played.
 ## Settings
 
 **App style.** Switch between the [seven styles](#app-styles).
-The values in the settings file are `classic`, `afterglow`, `tape-deck`,
-`skin-98`, `synthwave`, `blue-hour` and `aurora`.
+The values in the settings file are `modern`, `afterglow`, `tape-deck`,
+`skin-98`, `synthwave`, `blue-hour` and `aurora`. A settings file that still
+says `classic` opens in Modern.
 
 **Theme.** A neutral *System* theme follows your operating system's light or
 dark mode. The other eleven come from code editors: Catppuccin (Latte, Mocha),

@@ -54,8 +54,10 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Layout {
+    /// Classic, the room cards it replaced, loads as Modern.
     #[default]
-    Classic,
+    #[serde(alias = "classic")]
+    Modern,
     #[serde(alias = "club-mix", alias = "vinyl")]
     Afterglow,
     TapeDeck,
@@ -68,7 +70,7 @@ pub enum Layout {
 
 impl Layout {
     pub const ALL: [Self; 7] = [
-        Self::Classic,
+        Self::Modern,
         Self::Afterglow,
         Self::TapeDeck,
         Self::Skin98,
@@ -79,7 +81,7 @@ impl Layout {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Classic => "Classic",
+            Self::Modern => "Modern",
             Self::Afterglow => "Afterglow",
             Self::TapeDeck => "Tape Deck",
             Self::Skin98 => "Skin ’98",
@@ -91,7 +93,7 @@ impl Layout {
 
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Classic => "classic",
+            Self::Modern => "modern",
             Self::Afterglow => "afterglow",
             Self::TapeDeck => "tape-deck",
             Self::Skin98 => "skin-98",
@@ -369,7 +371,7 @@ impl Appearance {
     /// Keeps GPUI Kit's own components (tooltips, focus rings) on the same
     /// side of light and dark as the chosen theme.
     fn sync_components(cx: &mut App) {
-        let dark = Self::layout(cx) != Layout::Classic || Self::palette(cx).dark;
+        let dark = Self::layout(cx) != Layout::Modern || Self::palette(cx).dark;
         if cx.theme().is_dark() != dark {
             let mode = if dark {
                 ThemeMode::Dark
@@ -430,9 +432,17 @@ mod tests {
     }
 
     #[test]
-    fn old_settings_keep_classic_and_every_layout_round_trips() {
+    fn classic_and_missing_layouts_load_as_modern_and_every_layout_round_trips() {
         let old: Settings = toml::from_str("theme = 'nord'").expect("old settings");
-        assert_eq!(old.layout, Layout::Classic);
+        assert_eq!(old.layout, Layout::Modern);
+        let classic: Settings =
+            toml::from_str("layout = 'classic'\ntheme = 'nord'").expect("classic settings");
+        assert_eq!(classic.layout, Layout::Modern);
+        assert_eq!(classic.theme, ThemeId::Nord);
+        assert_eq!(
+            toml::Value::try_from(&classic).expect("converted settings")["layout"].as_str(),
+            Some("modern")
+        );
         for layout in Layout::ALL {
             let settings: Settings =
                 toml::from_str(&format!("layout = '{}'", layout.slug())).expect("layout");

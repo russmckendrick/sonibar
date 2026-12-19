@@ -27,7 +27,7 @@ to sign in to, and nothing leaves your home.
 ## What it does
 
 - **Seven app styles.** Watch Blue Hour change colour with the track or
-  follow the moving ribbons in Aurora. Choose from Classic, Afterglow,
+  follow the moving ribbons in Aurora. Choose from Modern, Afterglow,
   Tape Deck, Skin ’98 and Synthwave too.
 - **Volume the way you want it.** One slider brings a whole group to the same
   level. Open the group to set each speaker on its own.
@@ -116,9 +116,9 @@ The [usage guide](docs/guides/usage.md) covers each page in detail.
 ## Settings
 
 - **App style.** Pick a thumbnail to change the player and every page,
-  including the network map. Sonibar remembers your choice. Classic is
+  including the network map. Sonibar remembers your choice. Modern is
   the default.
-- **Theme.** Pick the colours for Classic or tint the glass of another style.
+- **Theme.** Pick the colours for Modern or tint the glass of another style.
 - **Background.** *Clear* shows your desktop through a light tint, *Frosted*
   leaves a hint of it, and *Solid* shows none.
 - **Start at login.** Opens Sonibar whenever you log in.

@@ -40,9 +40,11 @@ pub(super) fn height(settings: &Settings, rooms: &[Room]) -> f32 {
         }
         Layout::TapeDeck => 280.,
         Layout::Skin98 => 131.,
-        Layout::Classic => unreachable!(),
+        Layout::Modern => 110.,
     } + if seek { 34. } else { 0. };
-    let list = if count > 1 {
+    let list = if count > 1 && settings.layout == Layout::Modern {
+        46. + (count - 1) as f32 * 53.
+    } else if count > 1 {
         38. + (count - 1) as f32 * 52.
     } else {
         0.
@@ -91,8 +93,9 @@ impl PopoverView {
             }
             Layout::TapeDeck => self.tape_deck(index, room, cx),
             Layout::Skin98 => self.skin98(index, room, cx),
-            Layout::Classic => unreachable!(),
+            Layout::Modern => self.modern(index, room, glass, cx),
         };
+        let modern = layout == Layout::Modern;
         let hero = self
             .masthead(glass, Some(room), cx)
             .child(display)
@@ -133,13 +136,18 @@ impl PopoverView {
                     .flex_none()
                     .h(px(38.))
                     .px_4()
+                    .when(modern, |row| row.px_5().h(px(32.)))
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(if modern { 12. } else { 14. }))
                             .font_semibold()
-                            .text_color(glass.accent_text)
+                            .text_color(if modern {
+                                glass.text_dim
+                            } else {
+                                glass.accent_text
+                            })
                             .child(if layout == Layout::Skin98 {
                                 "OTHER ROOMS"
                             } else {
@@ -154,9 +162,32 @@ impl PopoverView {
                     )
                     .into_any_element(),
             );
-            for (i, other) in rooms.iter().enumerate() {
-                if i != index {
-                    items.push(self.render_row(i, other, glass, cx));
+            if modern {
+                let mut list = v_flex()
+                    .flex_none()
+                    .mx_3()
+                    .mb_2()
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(glass.panel_edge)
+                    .bg(glass.panel)
+                    .overflow_hidden();
+                let mut first = true;
+                for (i, other) in rooms.iter().enumerate() {
+                    if i != index {
+                        if !first {
+                            list = list.child(div().h(px(1.)).mx_3().bg(glass.divider));
+                        }
+                        first = false;
+                        list = list.child(self.render_row(i, other, glass, cx));
+                    }
+                }
+                items.push(list.into_any_element());
+            } else {
+                for (i, other) in rooms.iter().enumerate() {
+                    if i != index {
+                        items.push(self.render_row(i, other, glass, cx));
+                    }
                 }
             }
         }
@@ -300,6 +331,12 @@ impl PopoverView {
                 )))
                 .when(room.is_none(), |head| head.pb_4().mb_2());
         }
+        if g.layout == Layout::Modern
+            && let Some(room) = room
+        {
+            let cover = self.household.read(cx).artwork(room);
+            head = head.child(modern_backdrop(g, cover, room.transport.is_active()));
+        }
         head.child(self.render_header(g, cx)).when(
             g.layout == Layout::TapeDeck && room.is_none(),
             |head| {
@@ -371,6 +408,102 @@ impl PopoverView {
                                         .child(
                                             div()
                                                 .text_size(px(22.))
+                                                .font_bold()
+                                                .child("Choose music"),
+                                        )
+                                        .child(Icon::new(AppIcon::Forward).with_size(px(16.)))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.target = Some(id.clone());
+                                            this.show(Page::Media, window, cx);
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(self.render_transport(index, room, g, cx)),
+            )
+            .children(self.render_progress(index, room, g, cx))
+            .child(self.volume_controls(index, room, g, cx))
+    }
+
+    /// The selected room across the top in the theme's own colours: its
+    /// artwork, what is playing and the transport on one line, then the
+    /// place in the track and the volume. The backdrop is `modern_backdrop`.
+    fn modern(&self, index: usize, room: &Room, g: &Glass, cx: &mut Context<Self>) -> Div {
+        const ART: f32 = 64.;
+        let playing = room.transport.is_active();
+        let idle = room.now_playing.is_none();
+        let id = room.id.clone();
+        let line_in = room.now_playing.as_ref().is_some_and(|n| n.is_line_in());
+        let tv = room
+            .now_playing
+            .as_ref()
+            .is_some_and(|n| n.source == Source::Tv);
+        let cover = self.household.read(cx).artwork(room);
+        let art: AnyElement = if let Some(image) = cover.clone() {
+            img(image)
+                .flex_none()
+                .size(px(ART))
+                .rounded(px(12.))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        } else if line_in {
+            super::record(ART, playing, g).into_any_element()
+        } else if tv {
+            super::television(ART, playing, g).into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(ART))
+                .rounded(px(14.))
+                .bg(g.accent.opacity(if playing { 0.22 } else { 0.1 }))
+                .text_color(if playing { g.accent_text } else { g.text_dim })
+                .map(|tile| {
+                    if idle {
+                        tile.child(super::speaker_icon(&room.members[0].model, 40.))
+                    } else {
+                        tile.child(Icon::new(AppIcon::Music).with_size(px(26.)))
+                    }
+                })
+                .into_any_element()
+        };
+        v_flex()
+            .px_4()
+            .pt_1()
+            .pb_3()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(art)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(h_flex().child(self.display_name(index, room, g, cx)))
+                            .when(!idle, |col| col.child(track(index, room, g, 18.)))
+                            .when(idle, |col| {
+                                col.child(
+                                    h_flex()
+                                        .id("choose-music")
+                                        .test_support()
+                                        .role(Role::Button)
+                                        .aria_label("Choose music")
+                                        .cursor_pointer()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_color(g.text)
+                                        .hover({
+                                            let accent = g.accent_text;
+                                            move |row| row.text_color(accent)
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(px(18.))
                                                 .font_bold()
                                                 .child("Choose music"),
                                         )
@@ -593,8 +726,11 @@ fn track(index: usize, room: &Room, g: &Glass, size: f32) -> Div {
 
 pub(super) fn transport_key(button: Button, main: bool, layout: Layout, g: &Glass) -> Button {
     match layout {
-        Layout::Classic => button,
-        Layout::Afterglow | Layout::Synthwave | Layout::Aurora | Layout::BlueHour => {
+        Layout::Modern
+        | Layout::Afterglow
+        | Layout::Synthwave
+        | Layout::Aurora
+        | Layout::BlueHour => {
             if main {
                 button
                     .size(px(48.))
@@ -794,7 +930,7 @@ fn dial(slider: &VolumeSlider, room: &Room, g: &Glass) -> Slider {
 /// A small sample of each display so users can recognise a layout by sight.
 pub(super) fn layout_tile(layout: Layout, selected: bool, glass: &Glass, cx: &App) -> Button {
     let g = match layout {
-        Layout::Classic => *glass,
+        Layout::Modern => *glass,
         Layout::Afterglow | Layout::BlueHour | Layout::Aurora | Layout::Synthwave => *glass,
         Layout::TapeDeck => Glass::display(theme::DECK),
         Layout::Skin98 => Glass::display(theme::PHOSPHOR),
@@ -808,7 +944,7 @@ pub(super) fn layout_tile(layout: Layout, selected: bool, glass: &Glass, cx: &Ap
         .rounded(px(5.))
         .bg(g.tint);
     let preview = match layout {
-        Layout::Classic => preview.child(
+        Layout::Modern => preview.child(
             Icon::new(AppIcon::Mark)
                 .with_size(px(20.))
                 .text_color(g.accent_text),
@@ -1027,6 +1163,98 @@ fn scenery(
         Layout::Synthwave => (assets::horizon(cx), theme::NEON),
         _ => return None,
     })
+}
+
+/// Behind the header and the selected room: the track's cover art under a
+/// scrim of the theme's background, heavier towards the controls so text
+/// reads against much the same colour as without it; or, with no artwork,
+/// a glow of the accent from the top corner while the room plays.
+fn modern_backdrop(
+    g: &Glass,
+    cover: Option<std::sync::Arc<gpui_kit::Image>>,
+    playing: bool,
+) -> Div {
+    let layer = || {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .rounded_t(px(CORNER_RADIUS))
+    };
+    let base = Hsla { a: 1., ..g.tint };
+    match cover {
+        Some(image) => layer()
+            .child(
+                img(image)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded_t(px(CORNER_RADIUS))
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(layer().bg(linear_gradient(
+                180.,
+                linear_color_stop(base.opacity(0.5), 0.),
+                linear_color_stop(base.opacity(0.94), 0.62),
+            )))
+            .child(flow(g, if playing { 0.16 } else { 0.06 }, playing)),
+        None => layer().child(flow(g, if playing { 0.32 } else { 0.12 }, playing)),
+    }
+}
+
+/// Two soft washes of the accent, the second a little along the colour
+/// wheel, that drift and swell slowly while the room plays and rest when it
+/// does not.
+fn flow(g: &Glass, strength: f32, moving: bool) -> AnyElement {
+    let accent = g.accent;
+    let shifted = Hsla {
+        h: (accent.h + 0.92).fract(),
+        ..accent
+    };
+    let paint = move |layer: Div, t: f32| {
+        let phase = t * std::f32::consts::TAU;
+        let wash = || {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded_t(px(CORNER_RADIUS))
+        };
+        layer
+            .child(wash().bg(linear_gradient(
+                150. + 40. * phase.sin(),
+                linear_color_stop(accent.opacity(strength * (0.85 + 0.15 * phase.cos())), 0.),
+                linear_color_stop(accent.opacity(0.), 0.62 + 0.12 * (phase * 2.).sin()),
+            )))
+            .child(wash().bg(linear_gradient(
+                315. + 35. * phase.cos(),
+                linear_color_stop(
+                    shifted.opacity(strength * (0.5 + 0.25 * (phase + 1.3).sin())),
+                    0.,
+                ),
+                linear_color_stop(shifted.opacity(0.), 0.55 + 0.1 * phase.sin()),
+            )))
+    };
+    let layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded_t(px(CORNER_RADIUS));
+    if moving {
+        layer
+            .with_animation(
+                "modern-flow",
+                Animation::new(Duration::from_secs(18)).repeat(),
+                paint,
+            )
+            .into_any_element()
+    } else {
+        paint(layer, 0.).into_any_element()
+    }
 }
 
 fn aurora(g: &Glass) -> impl IntoElement {

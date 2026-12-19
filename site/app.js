@@ -53,6 +53,10 @@ const ROLES = {
 
 const PLAYLISTS = ['Saturday', 'Kitchen Disco', 'Slow Sunday'];
 
+// Shortcuts pinned to the bottom of the player, as the app's pins: each
+// plays one of the playlists in the room on the player.
+const PINS = PLAYLISTS;
+
 // What each kind of speaker reports about itself when asked.
 const HARDWARE = {
   'Sonos Arc':     { number: 'S19', series: 'A101', memory: 1024, airplay: true,  microphone: true },
@@ -74,20 +78,21 @@ let groups = [
 ];
 
 const styles = {
-  classic: ['Classic', ''], afterglow: ['Afterglow', 'afterglow.svg'],
+  modern: ['Modern', ''], afterglow: ['Afterglow', 'afterglow.svg'],
   'tape-deck': ['Tape Deck', 'cassette.svg'], 'skin-98': ['Skin ’98', ''],
   synthwave: ['Synthwave', 'synthwave.svg'], 'blue-hour': ['Blue Hour', 'dusk.svg'],
   aurora: ['Aurora', 'aurora.svg'],
 };
-let style = 'afterglow';
+let style = 'modern';
 try {
+  // Classic, the style Modern replaced, opens as Modern, as in the app.
   const saved = localStorage.getItem('sonibar-style');
-  if (Object.hasOwn(styles, saved)) style = saved;
+  const slug = saved === 'classic' ? 'modern' : saved;
+  if (Object.hasOwn(styles, slug)) style = slug;
 } catch {}
 const ui = {
   focused: null,
   page: 'rooms',
-  expanded: new Set(),
   membersOpen: new Set(), // groups opened up to show the speakers in them
   editing: null,
   busy: new Set(),       // speakers part-way through joining or leaving a group
@@ -149,7 +154,7 @@ function sortedGroups() {
     (b.playing - a.playing) || speaker(a.members[0]).name.localeCompare(speaker(b.members[0]).name));
 }
 
-const isFull = g => g.playing || ui.expanded.has(g.id) || ui.editing === g.id;
+const isFull = g => g.playing || ui.editing === g.id;
 
 function albumNow() {
   const length = 150 + Math.floor(Math.random() * 150);
@@ -414,9 +419,19 @@ function bars(n) {
   return `<span class="levels" aria-hidden="true">${Array.from({length:n}, (_, i) => `<b style="animation-delay:-${i * .23}s;animation-duration:${.33 + i%4*.11}s"></b>`).join('')}</span>`;
 }
 
+// Behind the header and the room on the player in Modern, as the app's
+// modern_backdrop: the cover under a scrim of the theme's background, and
+// two washes of the accent that drift slowly while the room plays.
+function flow(g) {
+  const cover = g.now?.art ? `<img src="${esc(g.now.art)}" alt=""><i class="scrim"></i>` : '';
+  const drift = g.playing ? ` style="animation-delay:-${(seconds() % 18).toFixed(2)}s"` : '';
+  return `${cover}<div class="flow${cover ? ' over-art' : ''}"${drift}><i></i><i></i></div>`;
+}
+
 function scene(g) {
   const cover = g.now?.art ? `<img src="${esc(g.now.art)}" alt="">` : '';
   const effects = {
+    modern: flow(g),
     'tape-deck': '<i class="reel"></i><i class="reel"></i>',
     afterglow: cover || '<span class="birds">﹀ ﹀<br> ﹀</span><i class="shooting"></i>',
     'skin-98': bars(24),
@@ -427,26 +442,18 @@ function scene(g) {
   return `<div class="scene" aria-hidden="true">${effects[style]}</div>`;
 }
 
-function card(g, featured = false) {
+// The room on the player, under the header. Modern puts its artwork beside
+// what is playing; the other styles have scenery of their own.
+function card(g) {
   const name = esc(displayName(g));
-  const text = esc(subtitle(g) || 'Nothing playing');
-  const grouped = g.members.length > 1;
-  const open = grouped && ui.membersOpen.has(g.id);
-  const line = g.playing
-    ? `<div class="s marquee"><span style="animation-delay:-${(seconds() % 16).toFixed(2)}s">${text}</span></div>`
-    : `<div class="s">${text}</div>`;
-  // A playing room on its own always shows its controls, so a click has
-  // nothing to change.
-  const titles = g.playing && !grouped
-    ? `<div class="room"><div class="n">${name}</div>${line}</div>`
-    : `<div class="room titles-btn" role="button" tabindex="0" aria-label="${grouped && !open ? 'Show the speakers in' : 'Show less of'} ${name}" data-act="open" data-id="${g.id}"><div class="n">${name}</div>${line}</div>`;
+  const open = g.members.length > 1 && ui.membersOpen.has(g.id);
   const volume = volumeOf(g);
   const linked = ui.editing === g.id || g.members.length > 1;
   const position = g.now?.length ? elapsed(g) / g.now.length : .65;
-  return `<div class="panel card${g.playing ? ' playing' : ''}${featured ? ' featured' : ''}" style="--played:${position}">
-    ${featured ? header() + scene(g) : ''}
+  return `<div class="panel card${g.playing ? ' playing' : ''} featured" style="--played:${position}">
+    ${header() + scene(g)}
     <div class="line primary-line">
-      ${featured ? display(g, name) : artwork(g) + titles}
+      ${style === 'modern' ? artwork(g) : ''}${display(g, name)}
       <div class="transport">
         <button class="ib" style="--d:28px" aria-label="Previous" title="Previous" data-act="skip" data-id="${g.id}">${icon('skip-back')}</button>
         <button class="ib toggle" aria-label="${g.playing ? 'Pause' : 'Play'}" title="${g.playing ? 'Pause' : 'Play'}" data-act="toggle" data-id="${g.id}"><i class="i"></i></button>
@@ -498,19 +505,26 @@ function row(g) {
       <span class="t"><span class="n">${name}</span>${text ? `<span class="s">${esc(text)}</span>` : ''}</span>
     </div>
     <input type="range" min="0" max="100" value="${volume}" style="--v:${volume}%" aria-label="${name} volume" data-id="${g.id}">
-    ${style === 'classic' ? '' : `<span class="vol">${volume}</span>`}
+    <span class="vol">${volume}</span>
     <button class="ib play${g.playing ? ' grouped' : ''}" aria-label="${g.playing ? 'Pause' : 'Play'}" data-act="toggle" data-id="${g.id}">${icon(g.playing ? 'pause' : 'play')}</button>
     <button class="ib ${g.members.length > 1 ? 'grouped' : 'link'}" style="--d:28px" aria-label="Group rooms" title="Group rooms" data-act="edit" data-id="${g.id}">${icon('link-simple')}</button>
   </div>`;
 }
 
-// Actions on the household as a whole, along the bottom.
-const hasActions = () => groups.length > 1 || groups.some(g => g.playing);
+// Actions on the household as a whole, along the bottom. Modern sets them
+// out wide, with the shortcuts on a line of their own below that scrolls
+// sideways.
+const hasActions = () => groups.length > 1 || groups.some(g => g.playing) || (style === 'modern' && PINS.length > 0);
 function actionsBar() {
   if (!hasActions()) return '';
-  const pause = groups.some(g => g.playing) ? '<button class="pill" data-act="pauseAll">Pause all</button>' : '';
-  const gather = groups.length > 1 ? '<button class="pill" data-act="groupAll">Group all</button>' : '';
-  return `<div class="actions">${pause}${gather}</div>`;
+  const modern = style === 'modern';
+  const mark = name => modern ? icon(name) : '';
+  const pause = groups.some(g => g.playing) ? `<button class="pill" data-act="pauseAll">${mark('pause')}Pause all</button>` : '';
+  const gather = groups.length > 1 ? `<button class="pill" data-act="groupAll">${mark('link-simple')}Group all</button>` : '';
+  if (!modern) return `<div class="actions">${pause}${gather}</div>`;
+  const wide = pause || gather ? `<div class="wide">${pause}${gather}</div>` : '';
+  const pins = PINS.map((name, index) => `<button class="pill" aria-label="Play ${esc(name)}" data-act="pin" data-id="${index}">▶ ${esc(name)}</button>`).join('');
+  return `<div class="actions">${wide}${pins ? `<div class="shortcuts">${pins}</div>` : ''}</div>`;
 }
 
 function styledRooms() {
@@ -520,12 +534,16 @@ function styledRooms() {
   const others = ordered.filter(g => g !== current);
   const playing = others.filter(g => g.playing).length;
   const heading = others.length ? `<div class="others">Other rooms <small>${playing ? playing + ' playing' : 'All quiet'}</small></div>` : '';
-  return `<div class="body"><div class="rooms">${card(current,true)}${heading}${others.map(row).join('')}</div></div>${actionsBar()}`;
+  // Modern keeps the other rooms together in one panel.
+  const list = style === 'modern' && others.length
+    ? `<div class="panel others-list">${others.map(row).join('')}</div>`
+    : others.map(row).join('');
+  return `<div class="body"><div class="rooms">${card(current)}${heading}${list}</div></div>${actionsBar()}`;
 }
 
-const roomsPage = () => ui.searching
-  ? '<div class="body"><div class="wait" style="flex-direction:column;align-items:center;gap:12px;padding-top:72px;color:var(--text-dim)"><span class="spin big"></span>Looking for speakers…</div></div>'
-  : `<div class="body"><div class="rooms">${sortedGroups().map(g => isFull(g) ? card(g) : row(g)).join('')}</div></div>${actionsBar()}`;
+// Every style shows the rooms on the player; this is only the wait while
+// speakers are searched for.
+const roomsPage = () => '<div class="body"><div class="wait" style="flex-direction:column;align-items:center;gap:12px;padding-top:72px;color:var(--text-dim)"><span class="spin big"></span>Looking for speakers…</div></div>';
 
 // What one room has lined up: play a track, move it, or take it out.
 function queuePage() {
@@ -780,14 +798,13 @@ function render() {
   const onSettings = ui.page === 'settings';
   view.hidden = onSettings;
   settings.hidden = !onSettings;
-  const styled = style !== 'classic';
   popover.dataset.style = style;
-  popover.classList.toggle('styled', styled);
+  popover.classList.add('styled');
   if (styles[style][1]) popover.style.setProperty('--art', `url(players/${styles[style][1]})`);
   else popover.style.removeProperty('--art');
   for (const b of document.querySelectorAll('[data-style-choice]')) b.setAttribute('aria-pressed', b.dataset.styleChoice === style);
   if (!onSettings) {
-    view.innerHTML = styled && ui.page === 'rooms' && !ui.searching ? styledRooms() : header() + { rooms: roomsPage, media: mediaPage, network: networkPage, speaker: speakerPage, queue: queuePage, sound: soundPage }[ui.page]();
+    view.innerHTML = ui.page === 'rooms' && !ui.searching ? styledRooms() : header() + { rooms: roomsPage, media: mediaPage, network: networkPage, speaker: speakerPage, queue: queuePage, sound: soundPage }[ui.page]();
     if (samePage) view.querySelector('.body').scrollTop = scroll;
   }
   view.dataset.page = ui.page;
@@ -797,7 +814,7 @@ function render() {
     line.classList.toggle('fits', line.firstElementChild.offsetWidth - 32 <= line.clientWidth);
   }
   const rooms = view.querySelector('.rooms');
-  const height = styled && !onSettings && ui.page === 'rooms' && rooms
+  const height = !onSettings && ui.page === 'rooms' && rooms
     ? Math.min(680, Math.ceil(rooms.offsetHeight + (view.querySelector('.actions')?.offsetHeight || 0) + 2))
     : preferredHeight();
   popover.style.height = height + 'px';
@@ -845,9 +862,7 @@ const actions = {
     if (g.playing) g.elapsed = elapsed(g);
     g.since = seconds();
     g.playing = !g.playing;
-    // Pausing keeps the card open, so play is right where pause was.
-    if (!g.playing) ui.expanded.add(id);
-    else if (!g.now) startQueue(g);
+    if (g.playing && !g.now) startQueue(g);
   },
   skip(id, el) {
     const g = group(id);
@@ -860,7 +875,6 @@ const actions = {
     for (const g of groups.filter(g => g.playing)) {
       g.elapsed = elapsed(g);
       g.playing = false;
-      ui.expanded.add(g.id);
     }
   },
   // Everything joins the first room listed, which is whatever is playing.
@@ -874,7 +888,6 @@ const actions = {
       for (const id of others) {
         ui.busy.delete(id);
         leave(id);
-        ui.expanded.delete(id);
         lead.members.push(id);
       }
       ui.editing = null;
@@ -910,25 +923,25 @@ const actions = {
   soundToggle(key) { const sound = soundOf(ui.soundSpeaker); sound[key] = !sound[key]; },
   sleep(minutes) { soundOf(ui.soundSpeaker).sleep = +minutes; },
   mute(id) { const g = group(id); g.muted = !g.muted; },
-  // A room on its own opens from one row to its full controls. A group opens
-  // further, to the speakers in it; closing that returns an idle group to a
-  // row, while a playing one keeps its controls.
+  // Another room's row puts that room on the player. The room already there
+  // opens, if it is a group, to the speakers in it.
   open(id) {
-    if (style !== 'classic' && ui.focused !== id) {
+    if (ui.focused !== id) {
       ui.focused = id;
       ui.editing = null;
       view.querySelector('.body').scrollTop = 0;
       return;
     }
-    const g = group(id);
-    const open = g.members.length > 1 ? ui.membersOpen : ui.expanded;
-    if (open.delete(id)) {
+    if (group(id).members.length < 2) return;
+    if (ui.membersOpen.delete(id)) {
       if (ui.editing === id) ui.editing = null;
-      if (!g.playing) ui.expanded.delete(id);
-    } else {
-      open.add(id);
-      ui.expanded.add(id);
-    }
+    } else ui.membersOpen.add(id);
+  },
+  // A shortcut plays its playlist in the room on the player.
+  pin() {
+    const g = group(ui.focused) || sortedGroups()[0];
+    startQueue(g);
+    g.playing = true;
   },
   smute(id) { const s = speaker(id); s.muted = !s.muted; },
   unlink(id) {
@@ -940,11 +953,10 @@ const actions = {
   },
   chooseMusic(id) { ui.target = id; ui.page = 'media'; },
   edit(id) {
-    if (style !== 'classic') {
-      ui.focused = id;
-      view.querySelector('.body').scrollTop = 0;
-    }
-    ui.editing = ui.editing === id ? null : id; },
+    ui.focused = id;
+    view.querySelector('.body').scrollTop = 0;
+    ui.editing = ui.editing === id ? null : id;
+  },
   member(id, el) {
     const room = el.dataset.room;
     if (group(room).members.includes(id)) {
@@ -955,7 +967,6 @@ const actions = {
     } else {
       regroup(id, () => {
         leave(id);
-        ui.expanded.delete(id);
         group(room).members.push(id);
       });
     }
@@ -1102,7 +1113,7 @@ for (const picker of document.querySelectorAll('.style-picker')) {
   for (const [slug, [name, asset]] of Object.entries(styles)) {
     const choice = document.createElement('button');
     choice.dataset.styleChoice = slug;
-    choice.innerHTML = `<span>${slug === 'classic' ? icon('sonibar') : slug === 'skin-98' ? bars(11) : ''}</span>${name}`;
+    choice.innerHTML = `<span>${slug === 'modern' ? icon('sonibar') : slug === 'skin-98' ? bars(11) : ''}</span>${name}`;
     if (asset) choice.firstChild.style.backgroundImage = `url(players/${asset})`;
     choice.addEventListener('click', () => {
       style = slug;
@@ -1144,7 +1155,11 @@ setInterval(() => {
 // there is no artwork. (Errors do not bubble, so this listens on the way down.)
 popover.addEventListener('error', event => {
   const cover = event.target;
-  if (cover.closest?.('.scene')) { cover.remove(); return; }
+  if (cover.closest?.('.scene')) {
+    if (cover.nextElementSibling?.classList.contains('scrim')) cover.nextElementSibling.remove();
+    cover.remove();
+    return;
+  }
   if (!cover.matches || !cover.matches('img.art')) return;
   const note = document.createElement('div');
   note.className = 'art note';

@@ -53,7 +53,7 @@ fn main() {
     let mut shots = Vec::new();
     for layout in Layout::ALL
         .into_iter()
-        .filter(|layout| *layout != Layout::Classic)
+        .filter(|layout| *layout != Layout::Modern)
     {
         let mut idle = rooms();
         idle.name = "idle";
@@ -195,7 +195,7 @@ fn main() {
     }
 
     for (theme, state) in shots {
-        let prefix = if state.layout == Layout::Classic || state.name == state.layout.slug() {
+        let prefix = if state.layout == Layout::Modern || state.name == state.layout.slug() {
             String::new()
         } else {
             format!("{}-", state.layout.slug())
@@ -317,7 +317,7 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         gpui_kit::init(cx);
         let mut settings = Settings::new(theme, Backdrop::Clear);
         settings.layout = state.layout;
-        if state.layout == Layout::Classic {
+        if state.layout == Layout::Modern {
             settings.save_scene(Scene {
                 name: "Downstairs".into(),
                 rooms: vec![SceneRoom {
@@ -395,14 +395,15 @@ fn render(theme: ThemeId, state: State, path: &Path) {
         .expect("a window");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        if state.layout != Layout::Classic {
+        {
             let target = match state.click {
-                Some(Click::Queue) => Some(2usize),
+                Some(Click::Queue | Click::QueueSave) => Some(2usize),
                 Some(Click::Sound) => Some(1usize),
                 _ => None,
             };
             if let Some(index) = target {
                 window.click(("room", index), cx);
+                window.render_frame(cx);
             }
         }
         match state.click {
@@ -823,7 +824,7 @@ fn sample_network() -> Vec<NetworkNode> {
 
 fn rooms() -> State {
     State {
-        layout: Layout::Classic,
+        layout: Layout::Modern,
         name: "rooms",
         connection: Connection::Connected,
         rooms: sample_rooms(),
@@ -862,7 +863,7 @@ fn page(name: &'static str, click: Click) -> State {
 
 fn searching() -> State {
     State {
-        layout: Layout::Classic,
+        layout: Layout::Modern,
         name: "searching",
         connection: Connection::Searching,
         rooms: Vec::new(),

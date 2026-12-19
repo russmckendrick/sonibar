@@ -12,6 +12,7 @@
 
 ## Releases
 
+- [Sonibar v0.6.0 - Modern Times](releases/0.6.0.md) replaces Classic with Modern, drawn in your colour theme.
 - [Sonibar v0.5.0 - In Orbit](releases/0.5.0.md) introduces six new app styles and three Network views.
 - [Unreleased changes](releases/unreleased.md): notes for the next release. Numbered files beside it are the notes each release was published with.
 

@@ -59,45 +59,11 @@ const SLIDER_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The height the popover wants for a household, before the screen has its say.
 pub fn preferred_height(household: &Household, cx: &App) -> f32 {
-    const HEADER: f32 = 66.0;
-    const FULL_CARD: f32 = 110.0;
-    // The line a track's progress is shown on.
-    const PROGRESS: f32 = 28.0;
-    const COMPACT_ROW: f32 = 52.0;
-    const GAP: f32 = 8.0;
-    // The row of household actions along the bottom.
-    const ACTIONS: f32 = 48.0;
-    // A little air under the last room, when nothing else is below it.
-    const SPARE: f32 = 36.0;
-
     let rooms = household.rooms();
     if rooms.is_empty() {
         return 320.0;
     }
-    let settings = Appearance::settings(cx);
-    if settings.layout != Layout::Classic {
-        return player::height(&settings, rooms);
-    }
-    let cards: f32 = rooms
-        .iter()
-        .map(|room| {
-            let card = if !room.transport.is_active() {
-                COMPACT_ROW
-            } else if room.progress.is_some_and(|progress| progress.is_seekable()) {
-                FULL_CARD + PROGRESS
-            } else {
-                FULL_CARD
-            };
-            card + GAP
-        })
-        .sum();
-    let pinned = !settings.pins.is_empty();
-    let below = if playback::has_actions(rooms, pinned) {
-        ACTIONS
-    } else {
-        SPARE
-    };
-    (HEADER + cards + below).clamp(280.0, 680.0)
+    player::height(&Appearance::settings(cx), rooms)
 }
 
 /// A title cut down to fit a chip.
@@ -241,8 +207,6 @@ pub struct PopoverView {
     update_check: UpdateCheck,
     /// Groups opened up to show the speakers in them.
     members_open: HashSet<SpeakerId>,
-    /// Idle rooms the user has opened up to their full controls.
-    expanded: HashSet<SpeakerId>,
     /// The room whose group editor is open.
     editing: Option<SpeakerId>,
     /// The saved scene, by name, whose choice of what to play is open.
@@ -392,7 +356,6 @@ impl PopoverView {
             queue_saved: None,
             update_check: UpdateCheck::NotAsked,
             members_open: HashSet::new(),
-            expanded: HashSet::new(),
             editing: None,
             scene_choosing: None,
             alarm_draft: None,
@@ -521,54 +484,30 @@ impl PopoverView {
         }
     }
 
-    /// Opens or closes a room in the list.
-    ///
-    /// A room on its own opens from one row to its full controls. A group
-    /// opens further, to the speakers in it; closing that returns an idle
-    /// group to a row, while a playing one keeps its controls.
+    /// Shows or hides the speakers in a group. A room on its own has none.
     fn toggle_expanded(&mut self, room: &SpeakerId, cx: &mut Context<Self>) {
-        let state = self
+        let grouped = self
             .household
             .read(cx)
             .rooms()
             .iter()
-            .find(|candidate| &candidate.id == room)
-            .map(|room| (room.is_grouped(), room.transport.is_active()));
-        let Some((grouped, playing)) = state else {
+            .any(|candidate| &candidate.id == room && candidate.is_grouped());
+        if !grouped {
             return;
-        };
-
-        let open = if grouped {
-            &mut self.members_open
-        } else {
-            &mut self.expanded
-        };
-        if open.remove(room) {
+        }
+        if self.members_open.remove(room) {
             self.editing.take_if(|editing| editing == room);
-            if !playing {
-                self.expanded.remove(room);
-            }
         } else {
-            open.insert(room.clone());
-            self.expanded.insert(room.clone());
+            self.members_open.insert(room.clone());
         }
         cx.notify();
     }
 
     fn toggle_editing(&mut self, room: &SpeakerId, cx: &mut Context<Self>) {
-        if Appearance::layout(cx) != Layout::Classic {
-            self.cursor = Some(room.clone());
-            self.rooms_scroll.set_offset(Default::default());
-        }
+        self.cursor = Some(room.clone());
+        self.rooms_scroll.set_offset(Default::default());
         self.editing = (self.editing.as_ref() != Some(room)).then(|| room.clone());
         cx.notify();
-    }
-
-    /// Whether a room shows its full controls rather than a single row.
-    fn is_full(&self, room: &Room) -> bool {
-        room.transport.is_active()
-            || self.expanded.contains(&room.id)
-            || self.editing.as_ref() == Some(&room.id)
     }
 
     /// Keeps one slider per room at the room's volume, and one per speaker
@@ -608,7 +547,6 @@ impl PopoverView {
         self.cursor.take_if(|id| !exists(id));
 
         // A room that was regrouped out of existence takes its state with it.
-        self.expanded.retain(|id| exists(id));
         self.members_open.retain(|id| exists(id));
         self.editing.take_if(|id| !exists(id));
 
@@ -705,13 +643,12 @@ impl PopoverView {
 
     fn render_header(&self, glass: &Glass, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = glass.layout;
-        let styled = layout != Layout::Classic;
         let row = h_flex()
             .flex_none()
             .items_center()
             .justify_between()
             .gap_3()
-            .h(px(if styled { 56. } else { 66. }))
+            .h(px(56.))
             .pl_4()
             .pr_3();
 
@@ -733,9 +670,8 @@ impl PopoverView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(if styled { 17. } else { 15. }))
-                                .font_semibold()
-                                .when(styled, |title| title.font_bold())
+                                .text_size(px(17.))
+                                .font_bold()
                                 .text_color(glass.text)
                                 .when(layout == Layout::Skin98, |label| {
                                     label.text_color(glass.accent_text).bg(glass.panel).px_2()
@@ -745,7 +681,7 @@ impl PopoverView {
                                 })
                                 .child(self.page_title(cx)),
                         )
-                        .when(styled, |row| row.child(player::trim(glass))),
+                        .child(player::trim(glass)),
                 )
                 .when(self.page == Page::Queue, |row| {
                     row.children(self.render_queue_actions(glass, cx))
@@ -793,8 +729,7 @@ impl PopoverView {
 
         row.child(
             h_flex()
-                .gap_3()
-                .when(styled, |row| row.gap_2())
+                .gap_2()
                 .items_center()
                 .child(
                     div()
@@ -802,38 +737,24 @@ impl PopoverView {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(32.0))
-                        .rounded(px(9.0))
-                        .bg(glass.accent)
-                        .text_color(glass.on_accent)
-                        .when(layout != Layout::Classic, |mark| {
-                            mark.bg(transparent_black())
-                                .text_color(if layout == Layout::Afterglow {
-                                    glass.text
-                                } else {
-                                    glass.accent
-                                })
-                                .size(px(24.))
+                        .size(px(24.))
+                        .text_color(if matches!(layout, Layout::Afterglow | Layout::Modern) {
+                            glass.text
+                        } else {
+                            glass.accent
                         })
-                        .child(
-                            Icon::new(AppIcon::Mark).with_size(px(if layout == Layout::Classic {
-                                19.
-                            } else {
-                                24.
-                            })),
-                        ),
+                        .child(Icon::new(AppIcon::Mark).with_size(px(24.))),
                 )
                 .child(
                     v_flex()
                         .child(
                             div()
-                                .text_size(px(if styled { 17. } else { 15. }))
-                                .font_semibold()
-                                .when(styled, |title| title.font_bold())
+                                .text_size(px(17.))
+                                .font_bold()
                                 .text_color(glass.text)
                                 .child("Sonibar"),
                         )
-                        .when(!styled || rooms.is_empty(), |col| {
+                        .when(rooms.is_empty(), |col| {
                             col.child(
                                 div()
                                     .text_size(px(11.0))
@@ -843,7 +764,7 @@ impl PopoverView {
                         }),
                 ),
         )
-        .when(styled, |row| row.child(player::trim(glass)))
+        .child(player::trim(glass))
         .child(
             h_flex()
                 .gap_0p5()
@@ -920,21 +841,7 @@ impl PopoverView {
             .into_any_element(),
             Connection::Connected => {
                 let layout = Appearance::layout(cx);
-                let cards: Vec<AnyElement> = if layout != Layout::Classic {
-                    self.render_player(layout, &rooms, &speakers, glass, cx)
-                } else {
-                    rooms
-                        .iter()
-                        .enumerate()
-                        .map(|(index, room)| {
-                            if self.is_full(room) {
-                                self.render_card(index, room, &speakers, glass, cx)
-                            } else {
-                                self.render_row(index, room, glass, cx)
-                            }
-                        })
-                        .collect()
-                };
+                let cards = self.render_player(layout, &rooms, &speakers, glass, cx);
 
                 let list = v_flex()
                     .id("rooms")
@@ -942,7 +849,6 @@ impl PopoverView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when(layout == Layout::Classic, |list| list.gap_2().px_3().pb_2())
                     .when_some(notice, |list, notice| {
                         list.child(
                             div()
@@ -979,27 +885,26 @@ impl PopoverView {
         let layout = Appearance::layout(cx);
         let playing = room.transport.is_active();
 
-        let row = if layout == Layout::Classic {
-            glass::panel(glass).gap_2().h(px(52.)).pl_1().pr_2()
-        } else {
-            div()
-                .h(px(52.))
-                .gap_1p5()
-                .pl_3()
-                .pr_3()
-                .border_t_1()
-                .border_color(glass.divider)
-                .when(layout == Layout::Skin98, |row| row.bg(glass.panel))
-                .when(playing, |row| row.bg(glass.accent_wash))
-        };
-        row.flex()
+        div()
+            .h(px(52.))
+            .gap_1p5()
+            .pl_3()
+            .pr_3()
+            .when(layout != Layout::Modern, |row| {
+                row.border_t_1().border_color(glass.divider)
+            })
+            .when(layout == Layout::Skin98, |row| row.bg(glass.panel))
+            .when(playing && layout != Layout::Modern, |row| {
+                row.bg(glass.accent_wash)
+            })
+            .flex()
             .flex_none()
             .items_center()
             .when(self.cursor.as_ref() == Some(&room.id), |row| {
                 row.border_color(glass.accent)
             })
             .child(
-                // The name doubles as the way to open the room's full controls.
+                // The name makes the room the one on the player.
                 h_flex()
                     .id(("room", index))
                     .role(Role::Button)
@@ -1008,22 +913,15 @@ impl PopoverView {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .h(px(42.0))
-                    .px_2()
-                    .when(layout != Layout::Classic, |row| row.gap_1().px_1())
+                    .px_1()
                     .rounded(px(10.0))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener({
                         let id = id.clone();
-                        move |this, _, _, cx| {
-                            if layout == Layout::Classic {
-                                this.toggle_expanded(&id, cx);
-                            } else {
-                                this.select_player_room(&id, cx);
-                            }
-                        }
+                        move |this, _, _, cx| this.select_player_room(&id, cx)
                     }))
                     .map(|row| {
                         if layout == Layout::Skin98 {
@@ -1066,12 +964,7 @@ impl PopoverView {
                     ),
             )
             .when_some(self.sliders.get(&room.id), |row, slider| {
-                row.child(if layout == Layout::Classic {
-                    volume_slider(slider, room, glass)
-                        .w(px(92.))
-                        .flex_none()
-                        .into_any_element()
-                } else {
+                row.child(
                     player::strip(
                         slider,
                         format!("{} volume", room.display_name()),
@@ -1081,19 +974,16 @@ impl PopoverView {
                         cx,
                     )
                     .w(px(74.))
-                    .flex_none()
-                    .into_any_element()
-                })
-                .when(layout != Layout::Classic, |row| {
-                    row.child(
-                        div()
-                            .w(px(20.))
-                            .text_right()
-                            .text_size(px(11.))
-                            .text_color(glass.text_dim)
-                            .child(room.volume.to_string()),
-                    )
-                })
+                    .flex_none(),
+                )
+                .child(
+                    div()
+                        .w(px(20.))
+                        .text_right()
+                        .text_size(px(11.))
+                        .text_color(glass.text_dim)
+                        .child(room.volume.to_string()),
+                )
             })
             .child(
                 if playing {
@@ -1114,104 +1004,6 @@ impl PopoverView {
                 })),
             )
             .child(self.render_group_button(index, room, glass, cx))
-            .into_any_element()
-    }
-
-    /// A playing or opened room: artwork, transport, volume and grouping.
-    fn render_card(
-        &self,
-        index: usize,
-        room: &Room,
-        speakers: &[Member],
-        glass: &Glass,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let playing = room.transport.is_active();
-        let editing = self.editing.as_ref() == Some(&room.id);
-        let members_open = self.members_open.contains(&room.id);
-        let id = room.id.clone();
-        let hover = glass.control;
-
-        glass::panel(glass)
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap_2()
-            .p_3()
-            .when(playing, |card| {
-                card.bg(glass.accent_wash)
-                    .border_color(glass.accent.opacity(0.35))
-            })
-            .when(self.cursor.as_ref() == Some(&room.id), |card| {
-                card.border_color(glass.accent)
-            })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.render_artwork(room, glass, cx))
-                    .child(
-                        v_flex()
-                            .id(("room", index))
-                            .role(Role::Button)
-                            .aria_label(if room.is_grouped() && !members_open {
-                                format!("Show the speakers in {}", room.display_name())
-                            } else {
-                                format!("Show less of {}", room.display_name())
-                            })
-                            .test_support()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(1.0))
-                            // A playing room on its own always shows its
-                            // controls, so a click has nothing to change.
-                            .when(!playing || room.is_grouped(), |titles| {
-                                titles
-                                    .cursor_pointer()
-                                    .rounded(px(10.0))
-                                    .hover(move |style| style.bg(hover))
-                                    .on_click(cx.listener({
-                                        let id = id.clone();
-                                        move |this, _, _, cx| this.toggle_expanded(&id, cx)
-                                    }))
-                            })
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(14.0))
-                                    .font_semibold()
-                                    .text_color(glass.text)
-                                    .child(
-                                        h_flex()
-                                            .gap_1()
-                                            .items_center()
-                                            .when(playing, |line| {
-                                                line.child(player::levels(index, glass.accent_text))
-                                            })
-                                            .child(div().truncate().child(room.display_name())),
-                                    ),
-                            )
-                            .child(
-                                // Scrolls when the track and group names
-                                // together are too long to show at once.
-                                Marquee::new(
-                                    ("subtitle", index),
-                                    subtitle(room).unwrap_or_else(|| "Nothing playing".to_owned()),
-                                )
-                                .text_size(px(12.0))
-                                .text_color(glass.text_dim),
-                            ),
-                    )
-                    .child(self.render_transport(index, room, glass, cx)),
-            )
-            .children(self.render_progress(index, room, glass, cx))
-            .child(self.volume_controls(index, room, glass, cx))
-            .when(members_open && room.is_grouped(), |card| {
-                card.child(self.render_group_members(room, glass, cx))
-            })
-            .when(editing, |card| {
-                card.child(self.render_group_editor(index, room, speakers, glass, cx))
-            })
             .into_any_element()
     }
 
@@ -1258,21 +1050,17 @@ impl PopoverView {
                     )
                 } else {
                     row.when_some(self.sliders.get(&room.id), |row, slider| {
-                        if layout == Layout::Classic {
-                            row.child(volume_slider(slider, room, glass).flex_1())
-                        } else {
-                            row.child(
-                                player::strip(
-                                    slider,
-                                    format!("{} volume", room.display_name()),
-                                    glass,
-                                    room.muted,
-                                    false,
-                                    cx,
-                                )
-                                .flex_1(),
+                        row.child(
+                            player::strip(
+                                slider,
+                                format!("{} volume", room.display_name()),
+                                glass,
+                                room.muted,
+                                false,
+                                cx,
                             )
-                        }
+                            .flex_1(),
+                        )
                     })
                     .child(
                         div()
@@ -1524,34 +1312,22 @@ impl PopoverView {
                 })),
             )
             .child(
-                if playing || layout != Layout::Classic {
-                    glass::filled_icon_button(
-                        ("toggle", index),
-                        if playing {
-                            AppIcon::Pause
-                        } else {
-                            AppIcon::Play
-                        },
-                        if playing { "Pause" } else { "Play" },
-                        36.0,
-                        glass,
-                    )
-                } else {
-                    glass::icon_button(("toggle", index), AppIcon::Play, "Play", 36.0, glass)
-                        .bg(glass.control)
-                }
+                glass::filled_icon_button(
+                    ("toggle", index),
+                    if playing {
+                        AppIcon::Pause
+                    } else {
+                        AppIcon::Play
+                    },
+                    if playing { "Pause" } else { "Play" },
+                    36.0,
+                    glass,
+                )
                 .map(|button| key(button, true))
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |this, _, _, cx| {
-                        // Pausing would otherwise shrink the card to a row
-                        // under the pointer; keep it open so play is right
-                        // where pause was.
-                        if layout == Layout::Classic {
-                            this.expanded.insert(id.clone());
-                        } else {
-                            this.cursor = Some(id.clone());
-                        }
+                        this.cursor = Some(id.clone());
                         this.send(Command::TogglePlayback(id.clone()), cx);
                     }
                 }))
@@ -1825,7 +1601,6 @@ impl Render for PopoverView {
         let glass = Glass::of(cx);
         let household = self.household.read(cx);
         let player_header = self.page == Page::Rooms
-            && glass.layout != Layout::Classic
             && matches!(household.connection(), Connection::Connected)
             && !household.rooms().is_empty();
 
@@ -1993,32 +1768,49 @@ fn static_speck(column: u32, row: u32, frame: u32) -> f32 {
 /// screen of static that dances while the room is playing its sound and
 /// holds still, dimmed, while it is not.
 fn television(size: f32, playing: bool, glass: &Glass) -> impl IntoElement {
-    const COLUMNS: u32 = 18;
-    const ROWS: u32 = 12;
+    const COLUMNS: u32 = 36;
+    const ROWS: u32 = 24;
     // Everything is set out on a 48-point square and scaled from there.
     let unit = size / 48.0;
-    let speck = 2.0 * unit;
+    let speck = unit;
     let (screen_width, screen_height) = (COLUMNS as f32 * speck, ROWS as f32 * speck);
-    let brightness = if playing { 0.85 } else { 0.4 };
+    let brightness = if playing { 0.62 } else { 0.3 };
+    let tint = glass.accent;
 
+    // Fine grain painted straight onto the screen, with every other line a
+    // little darker, as on a picture tube.
     let picture = move |frame: u32| {
-        (0..ROWS).map(move |row| {
-            h_flex()
-                .flex_none()
-                .children((0..COLUMNS).map(move |column| {
-                    let level = static_speck(column, row, frame);
-                    div()
-                        .flex_none()
-                        .size(px(speck))
-                        .bg(white().opacity(level * level * brightness))
-                }))
-        })
+        gpui_kit::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                for row in 0..ROWS {
+                    let line = if row % 2 == 0 { 1.0 } else { 0.62 };
+                    for column in 0..COLUMNS {
+                        let level = static_speck(column, row, frame);
+                        window.paint_quad(gpui_kit::fill(
+                            gpui_kit::Bounds::new(
+                                bounds.origin
+                                    + gpui_kit::point(
+                                        px(column as f32 * speck),
+                                        px(row as f32 * speck),
+                                    ),
+                                gpui_kit::size(px(speck), px(speck)),
+                            ),
+                            white().opacity((0.08 + 0.92 * level * level) * brightness * line),
+                        ));
+                    }
+                }
+            },
+        )
+        .size_full()
     };
-    let screen = v_flex()
+    let screen = div()
+        .relative()
         .flex_none()
         .w(px(screen_width))
         .h(px(screen_height))
         .overflow_hidden()
+        .rounded(px(2.0 * unit))
         .bg(rgb(0x1B1C22));
     let screen = if playing {
         screen
@@ -2026,13 +1818,23 @@ fn television(size: f32, playing: bool, glass: &Glass) -> impl IntoElement {
                 "television-static",
                 Animation::new(Duration::from_secs(1)).repeat(),
                 move |screen, second| {
-                    screen.children(picture((second * STATIC_FRAMES_PER_SECOND) as u32))
+                    screen.child(picture((second * STATIC_FRAMES_PER_SECOND) as u32))
                 },
             )
             .into_any_element()
     } else {
-        screen.children(picture(0)).into_any_element()
+        screen.child(picture(0)).into_any_element()
     };
+    // The theme's colour glowing faintly through the static.
+    let glow = div()
+        .absolute()
+        .inset(px(4.0 * unit))
+        .rounded(px(2.0 * unit))
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(tint.opacity(0.0), 0.0),
+            linear_color_stop(tint.opacity(if playing { 0.22 } else { 0.1 }), 1.0),
+        ));
 
     v_flex()
         .flex_none()
@@ -2056,6 +1858,7 @@ fn television(size: f32, playing: bool, glass: &Glass) -> impl IntoElement {
                 .border_color(white().opacity(0.14))
                 .shadow(glass::lift(glass.shadow, px(6.0)))
                 .child(screen)
+                .child(glow)
                 // Light falling across the glass, as on the record.
                 .child(div().absolute().inset(px(4.0 * unit)).bg(linear_gradient(
                     135.0,
@@ -2099,17 +1902,6 @@ fn subtitle(room: &Room) -> Option<String> {
         (Some(playing), Some(grouped)) => Some(format!("{playing} · {grouped}")),
         (playing, grouped) => playing.or(grouped),
     }
-}
-
-fn volume_slider(slider: &VolumeSlider, room: &Room, glass: &Glass) -> Slider {
-    Slider::new(&slider.state)
-        .accessibility_label(format!("{} volume", room.display_name()))
-        .bg(if room.muted {
-            glass.text_faint
-        } else {
-            glass.accent
-        })
-        .text_color(rgb(0xFFFFFF))
 }
 
 /// One choice in the theme picker: a swatch of the theme and its name.
@@ -2303,10 +2095,11 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.click(("toggle", 1usize), cx);
-            // An idle room is a single row until it is opened.
-            assert!(window.try_find(("next", 0usize)).is_none());
-            window.click(("room", 0usize), cx);
+            // Only the room on the player has the full transport; the others
+            // are single rows until one is chosen.
+            assert!(window.try_find(("next", 1usize)).is_none());
             window.click(("next", 0usize), cx);
+            window.click(("room", 1usize), cx);
             window.click(("previous", 1usize), cx);
         })
         .expect("the window is open");
@@ -2413,19 +2206,22 @@ mod tests {
 
     #[gpui_kit::test]
     fn idle_rooms_start_playback_from_their_row(cx: &mut TestAppContext) {
-        let rooms = vec![room("RINCON_A", "Bedroom", Transport::Stopped)];
+        let rooms = vec![
+            room("RINCON_A", "Kitchen", Transport::Playing),
+            room("RINCON_B", "Bedroom", Transport::Stopped),
+        ];
         let (window, _, log) = open_settled(cx, Connection::Connected, rooms);
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find(("mute", 0usize)).is_none());
-            window.click(("toggle", 0usize), cx);
+            assert!(window.try_find(("mute", 1usize)).is_none());
+            window.click(("toggle", 1usize), cx);
         })
         .expect("the window is open");
 
         assert_eq!(
             log.take(),
-            [Command::TogglePlayback(SpeakerId("RINCON_A".into()))]
+            [Command::TogglePlayback(SpeakerId("RINCON_B".into()))]
         );
     }
 
@@ -2435,10 +2231,7 @@ mod tests {
         group.members.push(Member::new("C", "Hall"));
         let rooms = vec![group, room("B", "Office", Transport::Paused)];
         let (window, _, log) = open_settled(cx, Connection::Connected, rooms);
-        for layout in Layout::ALL
-            .into_iter()
-            .filter(|layout| *layout != Layout::Classic)
-        {
+        for layout in Layout::ALL {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 window.click("settings", cx);

@@ -24,7 +24,8 @@
 .popover[data-style="aurora"] { --case: #061820; --accent: #60f4cd; }
 .popover[data-style="tape-deck"] { --case: #30312f; --accent: #ff793e; --radius: 4px; }
 .popover[data-style="skin-98"] { --case: #262736; --accent: #ffbf52; --accent-text: #72ff80; --panel: #080f11; --radius: 2px; font-family: Menlo, monospace; }
-.styled {
+/* Every style but Modern draws the player in a dark case of its own. */
+.styled:not([data-style="modern"]) {
   --danger: #ffaaa3;
   --text: #fff7fa; --text-dim: #e2dce4; --text-faint: #c4bccd; --panel: #ffffff0e;
   --accent-text: var(--accent); --on-accent: #171420; --accent-wash: color-mix(in srgb,var(--accent) 13%,transparent);
@@ -130,3 +131,58 @@
 [data-style="skin-98"] .net-summary span { font-size: 9px; }
 :is([data-style="tape-deck"],[data-style="skin-98"]) #view > .head .titles { display: flex; align-items: center; gap: 10px; margin-right: 8px; }
 :is([data-style="tape-deck"],[data-style="skin-98"]) #view > .head .titles::after { content: ""; flex: 1; height: 14px; background: repeating-linear-gradient(var(--panel-edge) 0 2px,transparent 2px 4px); }
+
+/* Modern: the player in the theme's own colours. The room on it sits across
+   the top with its artwork, over a soft wash of the accent; the other rooms
+   share one panel below. As src/ui/player.rs (modern, modern_backdrop). */
+[data-style="modern"] .head .tile { color: var(--text); }
+[data-style="modern"] :is(.page,#view) > .head { background: none; }
+[data-style="modern"] .featured { background: none; padding: 0 16px 12px; }
+[data-style="modern"] .featured .primary-line { margin-top: 4px; gap: 12px; }
+[data-style="modern"] .featured .current { height: 24px; padding: 0; background: none; border-radius: 6px; font-size: 12px; }
+[data-style="modern"] .featured .room .n { margin: 0; font-size: 18px; }
+[data-style="modern"] .featured .room button.n { font-size: 18px; }
+[data-style="modern"] .featured .room button:hover { color: var(--accent-text); }
+[data-style="modern"] .featured .art, [data-style="modern"] .featured .record { width: 64px; height: 64px; }
+[data-style="modern"] .featured .art { border-radius: 12px; }
+[data-style="modern"] .featured div.art { border-radius: 14px; font-size: 26px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-dim); }
+[data-style="modern"] .featured.playing div.art { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-text); }
+[data-style="modern"] .featured div.art.idle { font-size: 40px; }
+[data-style="modern"] .featured .tv { --u: 1.3333px; }
+[data-style="modern"] .featured .toggle { --d: 48px; }
+[data-style="modern"] .scene { inset: 0; height: auto; background: none; }
+[data-style="modern"] .scene::after { display: none; }
+/* The cover, under the theme's background: heavier towards the controls, so
+   text reads against much the same colour as without it. */
+.scene .scrim { position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--bg) 50%, transparent), color-mix(in srgb, var(--bg) 94%, transparent) 62%); }
+@property --phase { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+.flow, .flow i { position: absolute; inset: 0; }
+.flow { --strength: .12; --shifted: var(--accent); }
+.playing .flow { --strength: .32; animation: drift 18s linear infinite; }
+.flow.over-art { --strength: .06; }
+.playing .flow.over-art { --strength: .16; }
+@keyframes drift { to { --phase: 360deg; } }
+.flow i:first-child { background: linear-gradient(150deg, color-mix(in srgb, var(--accent) calc(var(--strength) * 85%), transparent), transparent 62%); }
+.flow i:last-child { background: linear-gradient(315deg, color-mix(in srgb, var(--shifted) calc(var(--strength) * 50%), transparent), transparent 55%); }
+/* The second wash a little along the colour wheel. */
+@supports (color: hsl(from red h s l)) {
+  .flow { --shifted: hsl(from var(--accent) calc(h - 28.8) s l); }
+}
+/* Drifting and swelling: the angles, strengths and reach of both washes
+   follow the phase round, as the app's do. */
+@supports (width: calc(sin(1deg) * 1px)) {
+  .flow i:first-child { background: linear-gradient(calc(150deg + 40deg * sin(var(--phase))), color-mix(in srgb, var(--accent) calc(var(--strength) * (85% + 15% * cos(var(--phase)))), transparent), transparent calc(62% + 12% * sin(var(--phase) * 2))); }
+  .flow i:last-child { background: linear-gradient(calc(315deg + 35deg * cos(var(--phase))), color-mix(in srgb, var(--shifted) calc(var(--strength) * (50% + 25% * sin(var(--phase) + 1.3rad))), transparent), transparent calc(55% + 10% * sin(var(--phase)))); }
+}
+[data-style="modern"] .others { align-items: center; height: 32px; padding: 0 20px; color: var(--text-dim); font-size: 12px; font-weight: 600; }
+[data-style="modern"] .others small { font-size: 11px; }
+[data-style="modern"] .others-list { display: flex; flex-direction: column; margin: 0 12px 8px; border-radius: 16px; overflow: hidden; }
+[data-style="modern"] .row { border-top: 0; }
+[data-style="modern"] .others-list > .row + .row { background: linear-gradient(var(--divider), var(--divider)) 12px 0 / calc(100% - 24px) 1px no-repeat; }
+[data-style="modern"] .actions { flex-direction: column; flex-wrap: nowrap; gap: 8px; padding: 12px; }
+.actions .wide { display: flex; gap: 8px; }
+[data-style="modern"] .actions .wide .pill { gap: 8px; }
+.actions .wide .pill .i { font-size: 15px; color: var(--accent-text); }
+.shortcuts { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.shortcuts::-webkit-scrollbar { display: none; }
+[data-style="modern"] .shortcuts .pill { flex: none; height: 28px; }

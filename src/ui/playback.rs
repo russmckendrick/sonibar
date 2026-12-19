@@ -2,12 +2,11 @@
 //! place in the track, shuffle and repeat. Also the household-wide actions
 //! below the rooms, and working the rooms from the keyboard.
 
-use gpui_kit::component::slider::Slider;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, IntoElement, KeyDownEvent, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    AnyElement, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::glass::{self, Glass};
@@ -38,22 +37,17 @@ impl PopoverView {
         }
         let mut chips: Vec<AnyElement> = Vec::new();
 
-        let styled = settings.layout != Layout::Classic;
         let action = |id: &'static str, label: &'static str, icon| {
-            if styled {
-                glass::pill_button(id, label, glass)
-                    .flex_1()
-                    .justify_center()
-                    .gap_2()
-                    .h(px(36.))
-                    .child(
-                        Icon::new(icon)
-                            .with_size(px(15.))
-                            .text_color(glass.accent_text),
-                    )
-            } else {
-                glass::chip(id, label, glass)
-            }
+            glass::pill_button(id, label, glass)
+                .flex_1()
+                .justify_center()
+                .gap_2()
+                .h(px(36.))
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(15.))
+                        .text_color(glass.accent_text),
+                )
         };
         if rooms.iter().any(|room| room.transport.is_active()) {
             chips.push(
@@ -74,7 +68,7 @@ impl PopoverView {
                     .into_any_element(),
             );
         }
-        let actions = if styled && !chips.is_empty() {
+        let actions = if !chips.is_empty() {
             Some(
                 h_flex()
                     .w_full()
@@ -117,16 +111,40 @@ impl PopoverView {
             );
         }
 
+        if settings.layout == Layout::Modern {
+            return Some(
+                v_flex()
+                    .flex_none()
+                    .gap_2()
+                    .px_3()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(glass.divider)
+                    .children(actions)
+                    .when(!chips.is_empty(), |footer| {
+                        footer.child(
+                            h_flex()
+                                .id("shortcuts")
+                                .w_full()
+                                .gap_1p5()
+                                .overflow_x_scroll()
+                                .children(
+                                    chips.into_iter().map(|chip| div().flex_none().child(chip)),
+                                ),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
         Some(
             h_flex()
                 .flex_none()
                 .flex_wrap()
                 .justify_center()
                 .gap_1p5()
-                .px_3()
-                .pt_1()
-                .pb_3()
-                .when(styled, |row| row.px_4().pt_2().pb_4())
+                .px_4()
+                .pt_2()
+                .pb_4()
                 .children(actions)
                 .children(chips)
                 .into_any_element(),
@@ -218,18 +236,7 @@ impl PopoverView {
                 .child(time(progress.elapsed).text_right())
                 .child({
                     let label = format!("Place in the track in {}", room.display_name());
-                    if Appearance::layout(cx) != Layout::Classic {
-                        super::player::strip(slider, label, glass, false, true, cx)
-                            .flex_1()
-                            .into_any_element()
-                    } else {
-                        Slider::new(&slider.state)
-                            .accessibility_label(label)
-                            .bg(glass.accent)
-                            .text_color(rgb(0xFFFFFF))
-                            .flex_1()
-                            .into_any_element()
-                    }
+                    super::player::strip(slider, label, glass, false, true, cx).flex_1()
                 })
                 .child(time(progress.duration))
                 .child(repeat)
@@ -267,21 +274,20 @@ impl PopoverView {
             return;
         }
         // Until the arrows have been used, the keys act on the first room.
-        let classic = Appearance::layout(cx) == Layout::Classic;
         let place = self
             .cursor
             .as_ref()
             .and_then(|cursor| rooms.iter().position(|(id, _)| id == cursor))
-            .or_else(|| (!classic).then_some(0));
-        let (room, muted) = rooms[place.unwrap_or(0)].clone();
+            .unwrap_or(0);
+        let (room, muted) = rooms[place].clone();
 
         match event.keystroke.key.as_str() {
             "down" => {
-                let next = place.map_or(0, |place| (place + 1).min(rooms.len() - 1));
+                let next = (place + 1).min(rooms.len() - 1);
                 self.cursor = Some(rooms[next].0.clone());
             }
             "up" => {
-                let previous = place.map_or(rooms.len() - 1, |place| place.saturating_sub(1));
+                let previous = place.saturating_sub(1);
                 self.cursor = Some(rooms[previous].0.clone());
             }
             key => {
@@ -302,7 +308,7 @@ impl PopoverView {
                 self.cursor = Some(room);
             }
         }
-        if !classic && matches!(event.keystroke.key.as_str(), "down" | "up") {
+        if matches!(event.keystroke.key.as_str(), "down" | "up") {
             self.rooms_scroll.set_offset(Default::default());
             self.editing = None;
         }

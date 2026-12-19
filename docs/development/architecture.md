@@ -65,7 +65,7 @@ the group to the same level; the per-speaker sliders set them apart again.
 | `announce.rs` | The tray icon's status, and notifications when a room changes track. |
 | `placement.rs` | Decides where the popover goes on screen. |
 | `ui/` | The popover's pages (rooms, queue, sound, media and the music library, alarms, network map, speaker, settings) and the glass styling they are built from. |
-| `ui/player.rs` | The six alternatives to Classic, the shared page header, style previews, playback animations and volume dial. |
+| `ui/player.rs` | The seven app styles' players, including Modern's backdrop and moving accent wash, the shared page header, style previews, playback animations and volume dial. |
 | `ui/afterglow.rs` | The animated flock, reflections, sky and playback glow. |
 | `ui/map.rs` | Orbit's paged radial layout, animated links, room selection and Room index. |
 | `ui/network.rs` | Network navigation, channel filters, expandable device list and speaker details. |
@@ -115,12 +115,17 @@ The popover's window is transparent, with the system's blur behind it where
 there is one. Every colour is derived in `src/ui/glass.rs` from the six a theme
 supplies.
 
-The `layout` preference in `settings.rs` defaults to Classic. The other
-layouts reuse the keyboard cursor (a coordinator ID) as the selected room.
-They share Classic's transport commands, grouping editor and slider states.
-The dial uses the same volume limits as the sliders. Seeking sends a
-command only on release. Older settings containing `club-mix` or `vinyl` load as
-Afterglow and keep their other preferences.
+The `layout` preference in `settings.rs` defaults to Modern. Every layout
+uses the keyboard cursor (a coordinator ID) as the selected room, shown on
+its player above a row for each other room. They share the transport
+commands, grouping editor and slider states. The dial uses the same volume
+limits as the sliders. Seeking sends a command only on release. Older
+settings containing `classic` load as Modern, and `club-mix` or `vinyl` as
+Afterglow; either way they keep their other preferences.
+
+Modern is the one layout drawn wholly in the theme's palette: `Glass::styled`
+returns the theme's own glass for it rather than blending it with a fixed
+style palette.
 
 The style palettes live in `theme.rs`. `Glass::of` combines the app style,
 theme and backdrop for all pages. `Glass::display` resolves an opaque

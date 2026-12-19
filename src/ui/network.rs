@@ -17,7 +17,6 @@ use crate::diagram::{self, Kind};
 use crate::household::Device;
 use crate::model::{self, SpeakerId};
 use crate::network::{Channel, DeviceDetails, NetworkNode};
-use crate::settings::Layout;
 
 impl PopoverView {
     pub(super) fn render_network(&self, glass: &Glass, cx: &mut Context<Self>) -> AnyElement {
@@ -237,15 +236,11 @@ impl PopoverView {
             });
         body.child(heading)
             .child(
-                v_flex()
-                    .when(g.layout == Layout::Classic, |list| {
-                        list.px_3().pt_2().gap_2()
-                    })
-                    .children(
-                        devices
-                            .into_iter()
-                            .map(|node| self.render_node(node, g, cx)),
-                    ),
+                v_flex().children(
+                    devices
+                        .into_iter()
+                        .map(|node| self.render_node(node, g, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -553,15 +548,10 @@ impl PopoverView {
         let hover = glass.control;
         let id = node.id.clone();
 
-        let panel = if glass.layout == Layout::Classic {
-            glass::panel(glass)
-        } else {
-            div()
-                .border_t_1()
-                .border_color(glass.divider)
-                .when(open, |card| card.bg(glass.panel))
-        };
-        panel
+        div()
+            .border_t_1()
+            .border_color(glass.divider)
+            .when(open, |card| card.bg(glass.panel))
             .flex()
             .flex_col()
             .flex_none()
@@ -573,10 +563,8 @@ impl PopoverView {
                     .test_support()
                     .items_center()
                     .gap_3()
-                    .px_3()
+                    .px_4()
                     .py_2()
-                    .when(glass.layout == Layout::Classic, |row| row.rounded(px(13.)))
-                    .when(glass.layout != Layout::Classic, |row| row.px_4())
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_inspecting(&id, cx)))
